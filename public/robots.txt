@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /ws/
+Disallow: /modal
+Disallow: /_sitemap
+
+Sitemap: https://bigbowl.superjeffc.com/sitemap.xml
