@@ -1,16 +1,27 @@
-const CACHE_NAME = 'bigbowl-v2';
+const CACHE_NAME = 'bigbowl-v3';
 const PRECACHE_URLS = [
   '/',
   '/site.webmanifest',
   '/sw-register.js',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/apple-touch-icon.png',
+  '/favicon-32.png',
+  '/favicon-48.png',
+  '/favicon-192.png',
+  '/favicon-512.png',
+  '/apple-touch-icon-v2.png',
 ];
 
 const NETWORK_FIRST_PATHS = new Set([
   '/sw-register.js',
   '/site.webmanifest',
+  '/favicon.ico',
+  '/favicon-32.png',
+  '/favicon-48.png',
+  '/favicon-192.png',
+  '/favicon-512.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+  '/apple-touch-icon-v2.png',
 ]);
 
 self.addEventListener('install', (event) => {
