@@ -1,49 +1,72 @@
 import React from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 export default function RulesTab() {
-  const renderHowTo = () => (
+  return (
     <ScrollView contentContainerStyle={styles.scrollContainer}>
       <Text style={styles.header}>How to Play</Text>
-      <Text style={styles.rulesText}>
-        1. Press New Game.{'\n\n'}
-        2. Everyone adds words to the Word Bank (recommended at least 5 words per person). Then, press Start Game.{'\n\n'}
-        3. Divide into two teams and decide which team will start. Then, press Begin.{'\n\n'}
-        4. Play 3 rounds: {'\n\n'}
-          {'\t'} <Text style={{fontWeight:'bold'}}>Round 1 (Taboo):</Text> Describe the word using sentences, but don't say the word itself.{'\n\n'}
-          {'\t'} <Text style={{fontWeight:'bold'}}>Round 2 (Charades):</Text> Act it out. No talking!{'\n\n'}
-          {'\t'} <Text style={{fontWeight:'bold'}}>Round 3 (Password):</Text> One word clue only.{'\n\n'}
-        5. Pass the device to the other team when the timer runs out.{'\n\n'}
-        6. Good luck and have fun!{'\n\n'}
-      </Text>
+      <View style={styles.card}>
+        <Text style={styles.rulesText}>
+          1. One host taps <Text style={styles.bold}>New Game</Text> to open a 4-digit Room Lobby
+          with a QR code.{'\n\n'}
+          2. Everyone scans the QR code (or enters the 4-digit room code at{' '}
+          <Text style={styles.bold}>bigbowl.superjeffc.com</Text>) to toss at least{' '}
+          <Text style={styles.bold}>5 words or phrases</Text> into the bowl—or join in{' '}
+          <Text style={styles.bold}>Spectator Mode</Text> to watch the live timer, scores, and
+          remaining word count without seeing any words.{'\n\n'}
+          3. Once everyone&apos;s words are in, the host taps{' '}
+          <Text style={styles.bold}>Start Game</Text>. Players can keep Spectator Mode open as a
+          live scoreboard while gameplay runs on the host&apos;s phone.{'\n\n'}
+          4. Divide into two teams and play 3 rounds using the same bowl of words on the host&apos;s
+          phone:{'\n\n'}
+          {'   '}• <Text style={styles.bold}>Round 1 (Taboo):</Text> Describe the word using
+          phrases or sentences—no saying any part of the word itself!{'\n\n'}
+          {'   '}• <Text style={styles.bold}>Round 2 (Charades):</Text> Act it out with gestures
+          only. No talking or sound effects!{'\n\n'}
+          {'   '}• <Text style={styles.bold}>Round 3 (Password):</Text> Say{' '}
+          <Text style={styles.bold}>one single word</Text> as your clue!{'\n\n'}
+          5. Each turn lasts 60 seconds. Pass the host&apos;s phone to the other team when time runs
+          out.{'\n\n'}
+          6. After all 3 rounds finish, the team with the most total points wins!
+        </Text>
+      </View>
     </ScrollView>
-  );
-
-  return (
-    renderHowTo()
   );
 }
 
 const styles = StyleSheet.create({
   scrollContainer: {
-    padding: 30,
+    flexGrow: 1,
+    padding: 24,
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: '#f3f4f6',
   },
   header: {
     fontSize: 32,
     fontWeight: 'bold',
     marginBottom: 20,
     textAlign: 'center',
+    color: '#111827',
+  },
+  card: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 22,
+    width: '100%',
+    maxWidth: 520,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
   },
   rulesText: {
     fontSize: 16,
     textAlign: 'left',
-    marginBottom: 5,
-    lineHeight: 20,
+    lineHeight: 24,
+    color: '#374151',
+  },
+  bold: {
+    fontWeight: 'bold',
+    color: '#111827',
   },
 });

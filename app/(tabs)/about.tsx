@@ -6,7 +6,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 
 export default function AboutScreen() {
@@ -23,11 +23,10 @@ export default function AboutScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-
       {/* Header Section */}
       <View style={styles.headerSection}>
         <Text style={styles.title}>Big Bowl</Text>
-        <Text style={styles.version}>Version 1.0.1</Text>
+        <Text style={styles.version}>Version 1.2.0</Text>
       </View>
 
       {/* Developer Info */}
@@ -43,7 +42,8 @@ export default function AboutScreen() {
       <View style={styles.card}>
         <Text style={styles.label}>Privacy Policy</Text>
         <Text style={styles.description}>
-          I do not collect any data!
+          No personal data is collected! Room words are anonymous and automatically deleted after 1
+          hour.
         </Text>
       </View>
 
@@ -63,7 +63,6 @@ export default function AboutScreen() {
           </TouchableOpacity>
         </View>
       )}
-
     </ScrollView>
   );
 }
@@ -93,9 +92,10 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: 'white',
     width: '100%',
-    padding: 10,
+    maxWidth: 520,
+    padding: 16,
     borderRadius: 15,
-    marginBottom: 10,
+    marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
@@ -121,10 +121,10 @@ const styles = StyleSheet.create({
     color: '#555',
     textAlign: 'center',
     lineHeight: 24,
-    marginBottom: 20,
+    marginBottom: 12,
   },
   donateButton: {
-    backgroundColor: '#ff5555', // Red color for attention
+    backgroundColor: '#ff5555',
     paddingVertical: 15,
     paddingHorizontal: 30,
     borderRadius: 30,
@@ -132,10 +132,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
     justifyContent: 'center',
-    margin: 10,
+    marginVertical: 6,
   },
   profileButton: {
-    backgroundColor: '#179ee7ff', // Red color for attention
+    backgroundColor: '#179ee7ff',
     paddingVertical: 15,
     paddingHorizontal: 30,
     borderRadius: 30,
@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
     justifyContent: 'center',
-    margin: 10,
+    marginVertical: 6,
   },
   donateText: {
     color: 'white',

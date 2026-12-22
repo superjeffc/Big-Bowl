@@ -1,5 +1,26 @@
+import { QRCodeMatrix } from '@/components/qr-code';
+import { SpectatorView } from '@/components/spectator-view';
+import { MIN_BATCH_WORDS, WordBatchForm } from '@/components/word-batch-form';
+import {
+  createRoomSocket,
+  RoomSocketHandle,
+  SocketConnectionStatus,
+} from '@/utils/room-socket';
+import {
+  clearGuestDraft,
+  clearHostSession,
+  generateSubmissionId,
+  HostScreen,
+  loadGuestDraft,
+  loadHostSession,
+  ResumableGameScreen,
+  saveGuestDraft,
+  saveHostSession,
+} from '@/utils/storage';
+import { GamePhase, HostStateUpdate, PublicGameSnapshot, ROUNDS } from '@/utils/types';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,114 +34,984 @@ import {
   View,
 } from 'react-native';
 
-// --- GAME CONSTANTS ---
-const ROUNDS = [
-  { id: 1, name: "TABOO", desc: "Use phrases/sentences. No saying the word!" },
-  { id: 2, name: "CHARADES", desc: "Gestures only. No talking!" },
-  { id: 3, name: "PASSWORD", desc: "One word clue only!" }
-];
 const TIME_LIMIT = 60;
+const ROOM_CODE_RE = /^[1-9]\d{3}$/;
+const API_BASE = Platform.OS === 'web' ? '' : 'https://bigbowl.superjeffc.com';
+const EMPTY_FIVE_INPUTS = ['', '', '', '', ''];
 
-// --- HELPER FUNCTIONS ---
+type GuestStage = 'CHECKING' | 'INVALID' | 'ROLE_PICK' | 'FORM' | 'DONE' | 'SPECTATE';
+type JoinIntent = 'ASK' | 'FORM' | 'SPECTATE';
+
 // Fisher-Yates Shuffle
-const shuffle = (array) => {
-  let currentIndex = array.length, randomIndex;
+function shuffle<T>(array: T[]): T[] {
+  const copy = [...array];
+  let currentIndex = copy.length;
   while (currentIndex !== 0) {
-    randomIndex = Math.floor(Math.random() * currentIndex);
+    const randomIndex = Math.floor(Math.random() * currentIndex);
     currentIndex--;
-    [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+    [copy[currentIndex], copy[randomIndex]] = [copy[randomIndex], copy[currentIndex]];
   }
-  return array;
-};
+  return copy;
+}
+
+function getWebUrlParams(): { room: string | null; mode: string | null } {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return { room: null, mode: null };
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const r = params.get('room')?.trim() ?? '';
+    const m = params.get('mode')?.trim() ?? null;
+    return { room: ROOM_CODE_RE.test(r) ? r : null, mode: m };
+  } catch {
+    return { room: null, mode: null };
+  }
+}
+
+function setWebUrlParams(room: string | null, mode?: 'spectate' | null): void {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (room) {
+      url.searchParams.set('room', room);
+      if (mode === 'spectate') {
+        url.searchParams.set('mode', 'spectate');
+      } else {
+        url.searchParams.delete('mode');
+      }
+    } else {
+      url.searchParams.delete('room');
+      url.searchParams.delete('mode');
+    }
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore history errors
+  }
+}
+
+function getJoinUrl(code: string): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/?room=${code}`;
+  }
+  return `https://bigbowl.superjeffc.com/?room=${code}`;
+}
+
+function showAlert(title: string, message: string) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.alert(`${title}\n\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+}
 
 export default function App() {
-  // --- STATE MANAGEMENT ---
-  const [screen, setScreen] = useState('HOME'); // HOME, HOW_TO, LOBBY, TURN_START, GAMEPLAY, TIMES_UP, ROUND_OVER, GAME_OVER
-  const [words, setWords] = useState([]);
-  const [activeWords, setActiveWords] = useState([]); // Words currently in play for the round
-  const [inputValue, setInputValue] = useState("");
+  const router = useRouter();
+  const searchParams = useLocalSearchParams<{ room?: string; mode?: string }>();
+
   const [appIsReady, setAppIsReady] = useState(false);
 
-  // Game State
+  // --- HOST & GAMEPLAY STATE ---
+  const [screen, setScreen] = useState<HostScreen>('HOME');
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [hostToken, setHostToken] = useState<string | null>(null);
+  const [roomCreatedAt, setRoomCreatedAt] = useState<number | null>(null);
+  const [isOfflineRoom, setIsOfflineRoom] = useState(false);
+  const [isCreatingRoom, setIsCreatingRoom] = useState(false);
+  const [isRefreshingRoom, setIsRefreshingRoom] = useState(false);
+  const [isStartingGame, setIsStartingGame] = useState(false);
+  const [hostSocketStatus, setHostSocketStatus] = useState<SocketConnectionStatus>('connecting');
+  const [spectatorCount, setSpectatorCount] = useState(0);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  // Host word bank pieces
+  const [hostWords, setHostWords] = useState<string[]>([]);
+  const [remoteWordCount, setRemoteWordCount] = useState(0);
+  const [remoteSubmissions, setRemoteSubmissions] = useState(0);
+  const [showHostWordForm, setShowHostWordForm] = useState(false);
+  const [hostBatchInputs, setHostBatchInputs] = useState<string[]>([...EMPTY_FIVE_INPUTS]);
+  const [hostAddedNotice, setHostAddedNotice] = useState<string | null>(null);
+
+  // Home join code input
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+
+  // Finalized gameplay state
+  const [words, setWords] = useState<string[]>([]);
+  const [activeWords, setActiveWords] = useState<string[]>([]);
   const [team1Score, setTeam1Score] = useState(0);
   const [team2Score, setTeam2Score] = useState(0);
-  const [currentTeam, setCurrentTeam] = useState(1);
-  const [roundIndex, setRoundIndex] = useState(0); // 0 = Round 1, etc.
-
-  // Gameplay State
-  const [currentWord, setCurrentWord] = useState("");
+  const [currentTeam, setCurrentTeam] = useState<1 | 2>(1);
+  const [roundIndex, setRoundIndex] = useState(0);
+  const [currentWord, setCurrentWord] = useState('');
+  const [turnEndsAt, setTurnEndsAt] = useState<number | null>(null);
   const [timeLeft, setTimeLeft] = useState(TIME_LIMIT);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
+  const [pausedScreen, setPausedScreen] = useState<ResumableGameScreen | null>(null);
+  const [pausedTimeLeft, setPausedTimeLeft] = useState<number | null>(null);
 
-  // Refs for timer management
-  const timerRef = useRef(null);
+  // --- GUEST & SPECTATOR FLOW STATE ---
+  const [guestRoomCode, setGuestRoomCode] = useState<string | null>(null);
+  const [guestStage, setGuestStage] = useState<GuestStage>('CHECKING');
+  const [guestErrorMsg, setGuestErrorMsg] = useState<string | null>(null);
+  const [guestPreviewWordCount, setGuestPreviewWordCount] = useState(0);
+  const [guestPreviewSpectators, setGuestPreviewSpectators] = useState(0);
+  const [guestInputs, setGuestInputs] = useState<string[]>([...EMPTY_FIVE_INPUTS]);
+  const [guestSubmissionId, setGuestSubmissionId] = useState<string>(() => generateSubmissionId());
+  const [guestSubmittedBatches, setGuestSubmittedBatches] = useState(0);
+  const [guestSubmittedWordCount, setGuestSubmittedWordCount] = useState(0);
+  const [guestLastBatchCount, setGuestLastBatchCount] = useState(0);
+  const [isGuestSubmitting, setIsGuestSubmitting] = useState(false);
 
-  // --- LOGIC: NAVIGATION & FLOW ---
+  // Live spectator socket state
+  const [spectatorSnapshot, setSpectatorSnapshot] = useState<PublicGameSnapshot | null>(null);
+  const [spectatorStatus, setSpectatorStatus] = useState<SocketConnectionStatus>('connecting');
 
-  const resetGame = () => {
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const hostSocketRef = useRef<RoomSocketHandle | null>(null);
+  const lastBroadcastKeyRef = useRef<string>('');
+  const hydratedRef = useRef(false);
+
+  const totalLobbyWords = remoteWordCount + hostWords.length;
+
+  // --- HOST ROOM STATUS FETCH (FALLBACK / MANUAL REFRESH) ---
+  const refreshRoomStatus = useCallback(async (codeToCheck: string, isInitialRestore = false) => {
+    setIsRefreshingRoom(true);
+    try {
+      hostSocketRef.current?.requestRefresh();
+      const res = await fetch(`${API_BASE}/api/rooms/${codeToCheck}`);
+      if (res.status === 404) {
+        if (isInitialRestore) {
+          clearHostSession();
+          setRoomCode(null);
+          setHostToken(null);
+          setRoomCreatedAt(null);
+          setRemoteWordCount(0);
+          setRemoteSubmissions(0);
+          setSpectatorCount(0);
+          setScreen('HOME');
+        } else {
+          showAlert(
+            'Room Expired',
+            'The room timer expired. Any words added on this phone are still saved locally.'
+          );
+          setIsOfflineRoom(true);
+          setRoomCode(null);
+          setHostToken(null);
+        }
+        return;
+      }
+      if (!res.ok) return;
+
+      const data = (await res.json()) as Partial<PublicGameSnapshot> & { wordCount?: number };
+      if (typeof data.remoteWordCount === 'number') {
+        setRemoteWordCount(data.remoteWordCount);
+      } else if (typeof data.wordCount === 'number') {
+        setRemoteWordCount(data.wordCount);
+      }
+      if (typeof data.submissions === 'number') {
+        setRemoteSubmissions(data.submissions);
+      }
+      if (typeof data.spectatorCount === 'number') {
+        setSpectatorCount(data.spectatorCount);
+      }
+      if (typeof data.createdAt === 'number') {
+        setRoomCreatedAt(data.createdAt);
+      }
+    } catch {
+      // Ignore transient network hiccups
+    } finally {
+      setIsRefreshingRoom(false);
+    }
+  }, []);
+
+  // --- GUEST / SPECTATOR ENTRY ---
+  const enterGuestRoom = useCallback(async (targetCode: string, intent: JoinIntent = 'ASK') => {
+    const cleanCode = targetCode.trim();
+    if (!ROOM_CODE_RE.test(cleanCode)) {
+      showAlert('Invalid Room Code', 'Please enter a valid 4-digit room code (1000–9999).');
+      return;
+    }
+
+    setGuestRoomCode(cleanCode);
+    setGuestErrorMsg(null);
+    setSpectatorSnapshot(null);
+    setSpectatorStatus('connecting');
+    setGuestStage('CHECKING');
+
+    const savedDraft = loadGuestDraft(cleanCode);
+    let hasTypedDraft = false;
+    if (savedDraft) {
+      setGuestInputs(savedDraft.inputs);
+      setGuestSubmissionId(savedDraft.submissionId);
+      setGuestSubmittedBatches(savedDraft.submittedBatches);
+      setGuestSubmittedWordCount(savedDraft.submittedWordCount);
+      hasTypedDraft = savedDraft.inputs.some((w) => w.trim().length > 0);
+    } else {
+      setGuestInputs([...EMPTY_FIVE_INPUTS]);
+      setGuestSubmissionId(generateSubmissionId());
+      setGuestSubmittedBatches(0);
+      setGuestSubmittedWordCount(0);
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/rooms/${cleanCode}/exists`);
+      if (res.status === 404) {
+        setGuestStage('INVALID');
+        setGuestErrorMsg(`Room ${cleanCode} was not found or has expired.`);
+        return;
+      }
+      if (!res.ok) {
+        setGuestStage('INVALID');
+        setGuestErrorMsg('Could not verify room status. Please check your connection and try again.');
+        return;
+      }
+
+      const data = (await res.json()) as {
+        phase?: GamePhase;
+        wordCount?: number;
+        spectatorCount?: number;
+      };
+      const phase: GamePhase = data.phase ?? 'LOBBY';
+      setGuestPreviewWordCount(typeof data.wordCount === 'number' ? data.wordCount : 0);
+      setGuestPreviewSpectators(typeof data.spectatorCount === 'number' ? data.spectatorCount : 0);
+
+      // If the game already started, jump straight into Live Spectator View
+      if (phase !== 'LOBBY' || intent === 'SPECTATE') {
+        setWebUrlParams(cleanCode, 'spectate');
+        setGuestStage('SPECTATE');
+        return;
+      }
+
+      if (intent === 'FORM' || hasTypedDraft) {
+        setWebUrlParams(cleanCode, null);
+        setGuestStage('FORM');
+        return;
+      }
+
+      setWebUrlParams(cleanCode, null);
+      setGuestStage('ROLE_PICK');
+    } catch {
+      setGuestStage('INVALID');
+      setGuestErrorMsg('Network error while connecting to room. Please try again.');
+    }
+  }, []);
+
+  const switchGuestToSpectate = useCallback(() => {
+    if (!guestRoomCode) return;
+    setWebUrlParams(guestRoomCode, 'spectate');
+    setGuestStage('SPECTATE');
+  }, [guestRoomCode]);
+
+  const switchGuestToForm = useCallback(() => {
+    if (!guestRoomCode) return;
+    setWebUrlParams(guestRoomCode, null);
+    setGuestStage('FORM');
+  }, [guestRoomCode]);
+
+  const exitGuestRoom = useCallback(() => {
+    setWebUrlParams(null, null);
+    if (searchParams.room) {
+      router.replace('/');
+    }
+    setGuestRoomCode(null);
+    setSpectatorSnapshot(null);
+    setGuestErrorMsg(null);
+    setJoinCodeInput('');
+  }, [router, searchParams.room]);
+
+  // --- INITIAL BOOT & LOCALSTORAGE HYDRATION ---
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.title = 'Big Bowl | Word Party Game';
+    }
+
+    const webParams = getWebUrlParams();
+    const paramRoom =
+      typeof searchParams.room === 'string' && ROOM_CODE_RE.test(searchParams.room.trim())
+        ? searchParams.room.trim()
+        : webParams.room;
+    const paramMode =
+      typeof searchParams.mode === 'string' ? searchParams.mode.trim() : webParams.mode;
+
+    const savedHost = loadHostSession();
+
+    // If opened via QR link (?room=4829) and this browser isn't already hosting that exact room, open Guest/Spectator flow
+    if (paramRoom && savedHost?.roomCode !== paramRoom) {
+      hydratedRef.current = true;
+      setAppIsReady(true);
+      void enterGuestRoom(paramRoom, paramMode === 'spectate' ? 'SPECTATE' : 'ASK');
+      return;
+    }
+
+    if (savedHost) {
+      if (
+        savedHost.screen === 'HOME' &&
+        savedHost.pausedScreen &&
+        savedHost.words.length >= MIN_BATCH_WORDS
+      ) {
+        setRoomCode(savedHost.roomCode);
+        setHostToken(savedHost.hostToken);
+        setRoomCreatedAt(savedHost.roomCreatedAt);
+        setIsOfflineRoom(savedHost.isOfflineRoom);
+        setHostWords(savedHost.hostWords);
+        setWords(savedHost.words);
+        setActiveWords(savedHost.activeWords);
+        setCurrentWord(savedHost.currentWord);
+        setTeam1Score(savedHost.team1Score);
+        setTeam2Score(savedHost.team2Score);
+        setCurrentTeam(savedHost.currentTeam);
+        setRoundIndex(savedHost.roundIndex);
+        setPausedScreen(savedHost.pausedScreen);
+        setPausedTimeLeft(savedHost.pausedTimeLeft);
+        setTimeLeft(savedHost.pausedTimeLeft ?? TIME_LIMIT);
+        setScreen('HOME');
+      } else if (savedHost.screen === 'LOBBY') {
+        const isExpired =
+          !savedHost.isOfflineRoom &&
+          savedHost.roomCreatedAt !== null &&
+          Date.now() - savedHost.roomCreatedAt >= 3600_000;
+
+        if (!isExpired) {
+          setRoomCode(savedHost.roomCode);
+          setHostToken(savedHost.hostToken);
+          setRoomCreatedAt(savedHost.roomCreatedAt);
+          setIsOfflineRoom(savedHost.isOfflineRoom);
+          setHostWords(savedHost.hostWords);
+          setRemoteWordCount(savedHost.remoteWordCount);
+          setRemoteSubmissions(savedHost.remoteSubmissions);
+          setScreen('LOBBY');
+
+          if (savedHost.roomCode && !savedHost.isOfflineRoom) {
+            void refreshRoomStatus(savedHost.roomCode, true);
+          }
+        } else {
+          clearHostSession();
+        }
+      } else if (
+        savedHost.screen === 'TURN_START' ||
+        savedHost.screen === 'GAMEPLAY' ||
+        savedHost.screen === 'TIMES_UP' ||
+        savedHost.screen === 'ROUND_OVER' ||
+        savedHost.screen === 'GAME_OVER'
+      ) {
+        setRoomCode(savedHost.roomCode);
+        setHostToken(savedHost.hostToken);
+        setRoomCreatedAt(savedHost.roomCreatedAt);
+        setIsOfflineRoom(savedHost.isOfflineRoom);
+        setHostWords(savedHost.hostWords);
+        setWords(savedHost.words);
+        setActiveWords(savedHost.activeWords);
+        setCurrentWord(savedHost.currentWord);
+        setTeam1Score(savedHost.team1Score);
+        setTeam2Score(savedHost.team2Score);
+        setCurrentTeam(savedHost.currentTeam);
+        setRoundIndex(savedHost.roundIndex);
+
+        if (savedHost.screen === 'GAMEPLAY') {
+          const remaining = savedHost.turnEndsAt
+            ? Math.ceil((savedHost.turnEndsAt - Date.now()) / 1000)
+            : (savedHost.pausedTimeLeft ?? 0);
+          if (remaining > 0) {
+            const resumedEndsAt = savedHost.turnEndsAt ?? Date.now() + remaining * 1000;
+            setTurnEndsAt(resumedEndsAt);
+            setTimeLeft(remaining);
+            setIsTimerRunning(true);
+            setScreen('GAMEPLAY');
+          } else {
+            setTurnEndsAt(null);
+            setTimeLeft(0);
+            setIsTimerRunning(false);
+            setScreen('TIMES_UP');
+          }
+        } else {
+          setScreen(savedHost.screen);
+        }
+      }
+    }
+
+    hydratedRef.current = true;
+    setAppIsReady(true);
+    // Run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Watch deep-link param changes after mount
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const paramRoom =
+      typeof searchParams.room === 'string' && ROOM_CODE_RE.test(searchParams.room.trim())
+        ? searchParams.room.trim()
+        : null;
+    if (paramRoom && paramRoom !== guestRoomCode && paramRoom !== roomCode) {
+      const intent: JoinIntent = searchParams.mode === 'spectate' ? 'SPECTATE' : 'ASK';
+      void enterGuestRoom(paramRoom, intent);
+    }
+  }, [searchParams.room, searchParams.mode, guestRoomCode, roomCode, enterGuestRoom]);
+
+  // --- PERSIST HOST STATE TO LOCALSTORAGE ---
+  useEffect(() => {
+    if (!hydratedRef.current || guestRoomCode !== null) return;
+
+    const hasPausedGameOnHome =
+      screen === 'HOME' && pausedScreen !== null && words.length >= MIN_BATCH_WORDS;
+
+    if ((screen === 'HOME' && !hasPausedGameOnHome) || screen === 'HOW_TO') {
+      return;
+    }
+
+    saveHostSession({
+      screen,
+      pausedScreen,
+      pausedTimeLeft,
+      roomCode,
+      hostToken,
+      roomCreatedAt,
+      isOfflineRoom,
+      hostWords,
+      remoteWordCount,
+      remoteSubmissions,
+      words,
+      activeWords,
+      currentWord,
+      turnEndsAt,
+      team1Score,
+      team2Score,
+      currentTeam,
+      roundIndex,
+      updatedAt: Date.now(),
+    });
+  }, [
+    guestRoomCode,
+    screen,
+    pausedScreen,
+    pausedTimeLeft,
+    roomCode,
+    hostToken,
+    roomCreatedAt,
+    isOfflineRoom,
+    hostWords,
+    remoteWordCount,
+    remoteSubmissions,
+    words,
+    activeWords,
+    currentWord,
+    turnEndsAt,
+    team1Score,
+    team2Score,
+    currentTeam,
+    roundIndex,
+  ]);
+
+  // --- PERSIST GUEST DRAFT TO LOCALSTORAGE ---
+  useEffect(() => {
+    if (!guestRoomCode || guestStage !== 'FORM') return;
+    saveGuestDraft(guestRoomCode, {
+      inputs: guestInputs,
+      submissionId: guestSubmissionId,
+      submittedBatches: guestSubmittedBatches,
+      submittedWordCount: guestSubmittedWordCount,
+      updatedAt: Date.now(),
+    });
+  }, [
+    guestRoomCode,
+    guestStage,
+    guestInputs,
+    guestSubmissionId,
+    guestSubmittedBatches,
+    guestSubmittedWordCount,
+  ]);
+
+  // --- HOST LIVE WEBSOCKET (INSTANT LOBBY UPDATES & STATE BROADCAST CHANNEL) ---
+  const isHostRoomActive =
+    guestRoomCode === null &&
+    Boolean(roomCode) &&
+    Boolean(hostToken) &&
+    !isOfflineRoom &&
+    (screen !== 'HOME' || pausedScreen !== null);
+
+  useEffect(() => {
+    if (!isHostRoomActive || !roomCode || !hostToken) {
+      hostSocketRef.current?.close();
+      hostSocketRef.current = null;
+      return;
+    }
+
+    const handle = createRoomSocket({
+      roomCode,
+      role: 'host',
+      hostToken,
+      onSnapshot: (snap) => {
+        setRemoteWordCount(snap.remoteWordCount);
+        setRemoteSubmissions(snap.submissions);
+        setSpectatorCount(snap.spectatorCount);
+        setRoomCreatedAt(snap.createdAt);
+      },
+      onStatusChange: (status) => {
+        setHostSocketStatus(status);
+      },
+      onExpired: () => {
+        setSpectatorCount(0);
+      },
+    });
+
+    hostSocketRef.current = handle;
+    return () => {
+      handle.close();
+      if (hostSocketRef.current === handle) {
+        hostSocketRef.current = null;
+      }
+    };
+  }, [isHostRoomActive, roomCode, hostToken]);
+
+  // --- HOST PUBLIC STATE BROADCAST TO SPECTATORS (ZERO WORDS SENT) ---
+  useEffect(() => {
+    if (!hydratedRef.current || !isHostRoomActive || !roomCode || !hostToken) return;
+
+    let phase: GamePhase;
+    if (screen === 'HOME' && pausedScreen !== null) {
+      phase = 'PAUSED';
+    } else if (
+      screen === 'LOBBY' ||
+      screen === 'TURN_START' ||
+      screen === 'GAMEPLAY' ||
+      screen === 'TIMES_UP' ||
+      screen === 'ROUND_OVER' ||
+      screen === 'GAME_OVER'
+    ) {
+      phase = screen;
+    } else {
+      return;
+    }
+
+    const payload: HostStateUpdate = {
+      phase,
+      hostWordCount: hostWords.length,
+      totalWords: phase === 'LOBBY' ? remoteWordCount + hostWords.length : words.length,
+      wordsRemaining: phase === 'LOBBY' ? remoteWordCount + hostWords.length : activeWords.length,
+      roundIndex,
+      team1Score,
+      team2Score,
+      currentTeam,
+      turnEndsAt: phase === 'GAMEPLAY' ? turnEndsAt : null,
+      pausedTimeLeft: phase === 'PAUSED' ? pausedTimeLeft : null,
+    };
+
+    const dedupeKey = `${roomCode}|${JSON.stringify(payload)}`;
+    if (dedupeKey === lastBroadcastKeyRef.current) return;
+    lastBroadcastKeyRef.current = dedupeKey;
+
+    const sentViaWs = hostSocketRef.current?.sendState(payload) ?? false;
+    if (!sentViaWs) {
+      void fetch(`${API_BASE}/api/rooms/${roomCode}/state`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Host-Token': hostToken,
+        },
+        body: JSON.stringify(payload),
+      }).catch(() => {
+        // Ignore offline errors; local gameplay remains unaffected
+      });
+    }
+  }, [
+    isHostRoomActive,
+    roomCode,
+    hostToken,
+    screen,
+    pausedScreen,
+    pausedTimeLeft,
+    hostWords.length,
+    remoteWordCount,
+    words.length,
+    activeWords.length,
+    roundIndex,
+    team1Score,
+    team2Score,
+    currentTeam,
+    turnEndsAt,
+  ]);
+
+  // --- SPECTATOR LIVE WEBSOCKET ---
+  useEffect(() => {
+    if (!guestRoomCode || guestStage !== 'SPECTATE') {
+      return;
+    }
+
+    const handle = createRoomSocket({
+      roomCode: guestRoomCode,
+      role: 'spectator',
+      onSnapshot: (snap) => {
+        setSpectatorSnapshot(snap);
+      },
+      onStatusChange: (status) => {
+        setSpectatorStatus(status);
+      },
+      onExpired: () => {
+        setSpectatorStatus('expired');
+      },
+    });
+
+    return () => {
+      handle.close();
+    };
+  }, [guestRoomCode, guestStage]);
+
+  // --- WALL-CLOCK TURN COUNTDOWN TIMER ---
+  useEffect(() => {
+    if (!isTimerRunning || !turnEndsAt) {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      return;
+    }
+
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((turnEndsAt - Date.now()) / 1000));
+      setTimeLeft(remaining);
+
+      if (remaining <= 0) {
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        setIsTimerRunning(false);
+        setTurnEndsAt(null);
+        try {
+          Vibration.vibrate([0, 500, 200, 500]);
+        } catch {
+          // Vibration unsupported on some desktop browsers
+        }
+        setScreen('TIMES_UP');
+      }
+    };
+
+    tick();
+    timerRef.current = setInterval(tick, 250);
+
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [isTimerRunning, turnEndsAt]);
+
+  // --- HOST ACTIONS ---
+  const closeRemoteRoom = useCallback((codeToClose: string | null, tokenToUse: string | null) => {
+    if (!codeToClose || !tokenToUse) return;
+    void fetch(`${API_BASE}/api/rooms/${codeToClose}/close`, {
+      method: 'POST',
+      headers: { 'X-Host-Token': tokenToUse },
+    }).catch(() => {
+      // Ignore cleanup failures
+    });
+  }, []);
+
+  const resetGame = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    closeRemoteRoom(roomCode, hostToken);
+    clearHostSession();
+    lastBroadcastKeyRef.current = '';
+    setRoomCode(null);
+    setHostToken(null);
+    setRoomCreatedAt(null);
+    setIsOfflineRoom(false);
+    setSpectatorCount(0);
+    setHostWords([]);
+    setRemoteWordCount(0);
+    setRemoteSubmissions(0);
+    setShowHostWordForm(false);
+    setHostBatchInputs([...EMPTY_FIVE_INPUTS]);
+    setHostAddedNotice(null);
     setWords([]);
     setActiveWords([]);
+    setCurrentWord('');
+    setTurnEndsAt(null);
+    setTimeLeft(TIME_LIMIT);
+    setIsTimerRunning(false);
     setTeam1Score(0);
     setTeam2Score(0);
     setCurrentTeam(1);
     setRoundIndex(0);
+    setPausedScreen(null);
+    setPausedTimeLeft(null);
     setScreen('HOME');
+  }, [closeRemoteRoom, roomCode, hostToken]);
+
+  const createNewGameLobby = async () => {
+    closeRemoteRoom(roomCode, hostToken);
+    clearHostSession();
+    lastBroadcastKeyRef.current = '';
+    setPausedScreen(null);
+    setPausedTimeLeft(null);
+    setIsCreatingRoom(true);
+    setHostWords([]);
+    setRemoteWordCount(0);
+    setRemoteSubmissions(0);
+    setSpectatorCount(0);
+    setHostBatchInputs([...EMPTY_FIVE_INPUTS]);
+    setHostAddedNotice(null);
+    setShowHostWordForm(false);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/rooms`, { method: 'POST' });
+      if (!res.ok) throw new Error('Room creation failed');
+      const data = (await res.json()) as {
+        code: string;
+        hostToken: string;
+        createdAt: number;
+      };
+      const now = data.createdAt || Date.now();
+      setRoomCode(data.code);
+      setHostToken(data.hostToken);
+      setRoomCreatedAt(now);
+      setIsOfflineRoom(false);
+      setScreen('LOBBY');
+    } catch {
+      setRoomCode(null);
+      setHostToken(null);
+      setRoomCreatedAt(Date.now());
+      setIsOfflineRoom(true);
+      setShowHostWordForm(true);
+      setScreen('LOBBY');
+    } finally {
+      setIsCreatingRoom(false);
+    }
   };
 
-  const startGame = () => {
-    if (words.length < 5) {
-      Alert.alert("Not enough words", "Please add at least 5 words to the bank.");
+  const handleCopyJoinLink = async () => {
+    if (!roomCode) return;
+    const link = getJoinUrl(roomCode);
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(link);
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2000);
+        return;
+      }
+    } catch {
+      // Fallback alert
+    }
+    showAlert('Join Link', link);
+  };
+
+  const handleHostAddBatch = (validWords: string[]) => {
+    setHostWords((prev) => [...prev, ...validWords]);
+    setHostBatchInputs([...EMPTY_FIVE_INPUTS]);
+    setShowHostWordForm(false);
+    setHostAddedNotice(`Added ${validWords.length} words on this phone!`);
+  };
+
+  const startGame = async () => {
+    setIsStartingGame(true);
+    try {
+      let fetchedRemoteWords: string[] = [];
+
+      if (roomCode && hostToken && !isOfflineRoom) {
+        try {
+          const res = await fetch(`${API_BASE}/api/rooms/${roomCode}/words`, {
+            headers: { 'X-Host-Token': hostToken },
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              words?: string[];
+              submissions?: number;
+            };
+            if (Array.isArray(data.words)) {
+              fetchedRemoteWords = data.words;
+              setRemoteWordCount(data.words.length);
+            }
+            if (typeof data.submissions === 'number') {
+              setRemoteSubmissions(data.submissions);
+            }
+          } else if (res.status === 404 && hostWords.length < MIN_BATCH_WORDS) {
+            showAlert(
+              'Room Expired',
+              'This room expired after 1 hour. Please start a new room or add at least 5 words on this phone.'
+            );
+            return;
+          }
+        } catch {
+          if (hostWords.length < MIN_BATCH_WORDS) {
+            showAlert(
+              'Connection Error',
+              'Could not fetch submitted words from the room. Please check your connection and try again.'
+            );
+            return;
+          }
+        }
+      }
+
+      const combinedWords = [...fetchedRemoteWords, ...hostWords];
+      if (combinedWords.length < MIN_BATCH_WORDS) {
+        showAlert(
+          'Not enough words',
+          `Need at least ${MIN_BATCH_WORDS} words in the bowl to start (currently ${combinedWords.length}).`
+        );
+        return;
+      }
+
+      const shuffled = shuffle(combinedWords);
+      setWords(combinedWords);
+      setActiveWords(shuffled);
+      setRoundIndex(0);
+      setTeam1Score(0);
+      setTeam2Score(0);
+      setCurrentTeam(1);
+      setTurnEndsAt(null);
+      setPausedScreen(null);
+      setPausedTimeLeft(null);
+      setScreen('TURN_START');
+    } finally {
+      setIsStartingGame(false);
+    }
+  };
+
+  const handleNewGamePress = () => {
+    if (pausedScreen !== null && words.length >= MIN_BATCH_WORDS) {
+      const msg = `Start a new game? Your paused game in Round ${roundIndex + 1} will be replaced.`;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (!window.confirm(msg)) return;
+        void createNewGameLobby();
+      } else {
+        Alert.alert('Replace Game in Progress?', msg, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Start New Game',
+            style: 'destructive',
+            onPress: () => {
+              void createNewGameLobby();
+            },
+          },
+        ]);
+      }
       return;
     }
-    // Deep copy words to active words and shuffle
-    const shuffled = shuffle([...words]);
-    setActiveWords(shuffled);
-    setRoundIndex(0);
-    setScreen('TURN_START');
+    void createNewGameLobby();
+  };
+
+  const handleQuitGame = () => {
+    const activeGameScreen: ResumableGameScreen =
+      screen === 'GAMEPLAY' || screen === 'TIMES_UP' || screen === 'ROUND_OVER'
+        ? screen
+        : 'TURN_START';
+
+    const frozenSeconds =
+      activeGameScreen === 'GAMEPLAY'
+        ? Math.max(1, turnEndsAt ? Math.ceil((turnEndsAt - Date.now()) / 1000) : timeLeft)
+        : null;
+
+    if (activeGameScreen === 'GAMEPLAY') {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setIsTimerRunning(false);
+      setTurnEndsAt(null);
+      if (frozenSeconds !== null) {
+        setPausedTimeLeft(frozenSeconds);
+        setTimeLeft(frozenSeconds);
+      }
+    }
+
+    const confirmQuit = () => {
+      setPausedScreen(activeGameScreen);
+      setPausedTimeLeft(frozenSeconds);
+      setScreen('HOME');
+    };
+
+    const cancelQuit = () => {
+      if (activeGameScreen === 'GAMEPLAY' && frozenSeconds !== null) {
+        setPausedTimeLeft(null);
+        setTurnEndsAt(Date.now() + frozenSeconds * 1000);
+        setTimeLeft(frozenSeconds);
+        setIsTimerRunning(true);
+      }
+    };
+
+    const message =
+      'Return to the Home screen? Your game progress will be saved so you can resume anytime.';
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm(message)) {
+        confirmQuit();
+      } else {
+        cancelQuit();
+      }
+    } else {
+      Alert.alert('Quit Game?', message, [
+        { text: 'Keep Playing', style: 'cancel', onPress: cancelQuit },
+        { text: 'Quit to Home', style: 'destructive', onPress: confirmQuit },
+      ]);
+    }
+  };
+
+  const handleResumeGame = () => {
+    if (!pausedScreen) return;
+    const target = pausedScreen;
+    const savedSecs = pausedTimeLeft;
+
+    setPausedScreen(null);
+    setPausedTimeLeft(null);
+
+    if (target === 'GAMEPLAY') {
+      const secs = savedSecs && savedSecs > 0 ? savedSecs : TIME_LIMIT;
+      setTimeLeft(secs);
+      setTurnEndsAt(Date.now() + secs * 1000);
+      setIsTimerRunning(true);
+      setScreen('GAMEPLAY');
+    } else {
+      setTurnEndsAt(null);
+      setIsTimerRunning(false);
+      setScreen(target);
+    }
   };
 
   const startTurn = () => {
-    // Pick the first word
     if (activeWords.length > 0) {
       setCurrentWord(activeWords[0]);
     }
+    const endsAt = Date.now() + TIME_LIMIT * 1000;
+    setTurnEndsAt(endsAt);
     setTimeLeft(TIME_LIMIT);
     setIsTimerRunning(true);
     setScreen('GAMEPLAY');
   };
 
   const handleCorrect = () => {
-    // 1. Update Score
-    if (currentTeam === 1) setTeam1Score(s => s + 1);
-    else setTeam2Score(s => s + 1);
+    if (currentTeam === 1) setTeam1Score((s) => s + 1);
+    else setTeam2Score((s) => s + 1);
 
-    // 2. Remove current word from active pool
-    const newActiveWords = activeWords.slice(1); // Remove the first element (current word)
+    const newActiveWords = activeWords.slice(1);
     setActiveWords(newActiveWords);
 
-    // 3. Check if Round Complete
     if (newActiveWords.length === 0) {
-      clearInterval(timerRef.current);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       setIsTimerRunning(false);
+      setTurnEndsAt(null);
       setScreen('ROUND_OVER');
     } else {
-      // 4. Show next word
       setCurrentWord(newActiveWords[0]);
     }
   };
 
   const handleSkipOrTimeUp = () => {
-    // If timer runs out, the current word is NOT removed.
-    // It gets shuffled back into the remaining pool for the next team.
-    clearInterval(timerRef.current);
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
     setIsTimerRunning(false);
+    setTurnEndsAt(null);
 
-    // Shuffle remaining words so the current one isn't immediately next
-    const shuffledRemaining = shuffle([...activeWords]);
+    const shuffledRemaining = shuffle(activeWords);
     setActiveWords(shuffledRemaining);
-
-    // Switch Team
-    setCurrentTeam(prev => prev === 1 ? 2 : 1);
+    setCurrentTeam((prev) => (prev === 1 ? 2 : 1));
     setScreen('TURN_START');
   };
 
@@ -130,222 +1021,607 @@ export default function App() {
       setScreen('GAME_OVER');
     } else {
       setRoundIndex(nextRoundIdx);
-      // Reset words for the new round (reuse the original full list)
-      setActiveWords(shuffle([...words]));
-      setCurrentTeam(currentTeam === 1 ? 2 : 1); // Losing team usually goes first, or just swap
+      setActiveWords(shuffle(words));
+      setCurrentTeam(currentTeam === 1 ? 2 : 1);
+      setTurnEndsAt(null);
       setScreen('TURN_START');
     }
   };
 
-  // --- EFFECT: TIMER ---
-  useEffect(() => {
-    if (isTimerRunning && timeLeft > 0) {
-      timerRef.current = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (timeLeft === 0 && isTimerRunning) {
-      // Time is up
-      clearInterval(timerRef.current);
-      setIsTimerRunning(false);
-      Vibration.vibrate([0, 500, 200, 500]); // Haptic feedback
-      setScreen('TIMES_UP');
+  const handleLeaveLobby = () => {
+    if (totalLobbyWords === 0 && !roomCode) {
+      resetGame();
+      return;
     }
-    return () => clearInterval(timerRef.current);
-  }, [isTimerRunning, timeLeft]);
 
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      document.title = "Big Bowl | Word Party Game";
-    }
-  }, []);
+    const message = roomCode
+      ? `Cancel Room ${roomCode}? Friends and spectators connected to this room will be disconnected.`
+      : 'Are you sure you want to leave? Your words will be lost.';
 
-  useEffect(() => {
-    async function prepare() {
-      try {
-        // Simulating a tiny delay for the dictionary setup
-        setAppIsReady(true);
-      } catch (e) {
-        console.warn(e);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm(message)) {
+        resetGame();
       }
+    } else {
+      Alert.alert('Cancel Room?', message, [
+        { text: 'Keep Open', style: 'cancel' },
+        { text: 'Cancel Room', style: 'destructive', onPress: resetGame },
+      ]);
     }
-    prepare();
-  }, []);
+  };
 
-  // --- RENDERERS ---
+  // --- GUEST WORD SUBMIT ACTION ---
+  const handleGuestSubmit = async (validWords: string[]) => {
+    if (!guestRoomCode) return;
+    setIsGuestSubmitting(true);
 
-  const renderHome = () => (
-    <View style={styles.centerContainer}>
-      <Text style={styles.title}>Big Bowl</Text>
-      <Text style={styles.subtitle}>A word party game</Text>
-      <TouchableOpacity style={styles.btnPrimary} onPress={() => setScreen('LOBBY')}>
-        <Text style={styles.btnText}>New Game</Text>
+    try {
+      const res = await fetch(`${API_BASE}/api/rooms/${guestRoomCode}/words`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: guestSubmissionId,
+          words: validWords,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        added?: number;
+        error?: string;
+      };
+
+      if (res.status === 404) {
+        setGuestStage('INVALID');
+        setGuestErrorMsg(`Room ${guestRoomCode} has expired.`);
+        return;
+      }
+
+      if (res.status === 409) {
+        showAlert(
+          'Game Already Started',
+          data.error ?? 'The host already started the game! Switching you to Spectator View.'
+        );
+        switchGuestToSpectate();
+        return;
+      }
+
+      if (!res.ok) {
+        showAlert('Could not submit words', data.error ?? 'Please try again.');
+        return;
+      }
+
+      const addedCount = typeof data.added === 'number' ? data.added : validWords.length;
+      const nextBatches = guestSubmittedBatches + 1;
+      const nextTotal = guestSubmittedWordCount + addedCount;
+      const freshSubId = generateSubmissionId();
+
+      setGuestLastBatchCount(addedCount);
+      setGuestSubmittedBatches(nextBatches);
+      setGuestSubmittedWordCount(nextTotal);
+      setGuestSubmissionId(freshSubId);
+      setGuestInputs([...EMPTY_FIVE_INPUTS]);
+
+      saveGuestDraft(guestRoomCode, {
+        inputs: [...EMPTY_FIVE_INPUTS],
+        submissionId: freshSubId,
+        submittedBatches: nextBatches,
+        submittedWordCount: nextTotal,
+        updatedAt: Date.now(),
+      });
+
+      setGuestStage('DONE');
+    } catch {
+      showAlert('Network Error', 'Could not reach the server. Your words are still saved here—try again!');
+    } finally {
+      setIsGuestSubmitting(false);
+    }
+  };
+
+  const joinUrl = useMemo(() => (roomCode ? getJoinUrl(roomCode) : ''), [roomCode]);
+
+  // --- RENDERERS: GUEST & SPECTATOR MODE ---
+  const renderGuestView = () => {
+    if (!guestRoomCode) return null;
+
+    if (guestStage === 'SPECTATE') {
+      return (
+        <SpectatorView
+          roomCode={guestRoomCode}
+          snapshot={spectatorSnapshot}
+          connectionStatus={spectatorStatus}
+          onExit={exitGuestRoom}
+          onSwitchToAddWords={
+            spectatorSnapshot?.phase === 'LOBBY' ? switchGuestToForm : undefined
+          }
+        />
+      );
+    }
+
+    return (
+      <ScrollView
+        contentContainerStyle={styles.scrollCenterContainer}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.roomTopRow}>
+          <View style={styles.roomPill}>
+            <Text style={styles.roomPillText}>ROOM {guestRoomCode}</Text>
+          </View>
+          <TouchableOpacity onPress={exitGuestRoom} style={styles.exitLinkBtn}>
+            <Text style={styles.exitLinkText}>Exit Room</Text>
+          </TouchableOpacity>
+        </View>
+
+        <Text style={styles.header}>Big Bowl</Text>
+
+        {guestStage === 'CHECKING' && (
+          <View style={styles.statusBox}>
+            <ActivityIndicator size="large" color="#3b82f6" />
+            <Text style={styles.loadingText}>Joining Room {guestRoomCode}...</Text>
+          </View>
+        )}
+
+        {guestStage === 'INVALID' && (
+          <View style={styles.card}>
+            <Text style={[styles.cardTitle, { color: '#dc2626' }]}>Room Unavailable</Text>
+            <Text style={styles.cardSub}>
+              {guestErrorMsg ?? `Room ${guestRoomCode} was not found or expired.`}
+            </Text>
+            <TouchableOpacity
+              style={[styles.btnPrimary, { marginTop: 20 }]}
+              onPress={exitGuestRoom}
+            >
+              <Text style={styles.btnText}>Back to Home</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {guestStage === 'ROLE_PICK' && (
+          <View style={styles.card}>
+            <Text style={styles.rolePickBadge}>LOBBY OPEN</Text>
+            <Text style={styles.cardTitle}>Join Room {guestRoomCode}</Text>
+            <Text style={styles.cardSub}>
+              {guestPreviewWordCount}{' '}
+              {guestPreviewWordCount === 1 ? 'word' : 'words'} currently in the bowl
+              {guestPreviewSpectators > 0 ? ` • ${guestPreviewSpectators} watching` : ''}
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.btnPrimary, { marginTop: 22, width: '100%' }]}
+              onPress={switchGuestToForm}
+            >
+              <Text style={styles.btnText}>Add Words to Bowl (5+)</Text>
+            </TouchableOpacity>
+            <Text style={styles.roleOptionHint}>
+              Submit your words now, then watch the live timer & scoreboard.
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.btnSpectate, { marginTop: 14, width: '100%' }]}
+              onPress={switchGuestToSpectate}
+            >
+              <Text style={styles.btnText}>Join as Spectator Only</Text>
+            </TouchableOpacity>
+            <Text style={styles.roleOptionHint}>
+              See live timer, scores & bowl count — words stay completely hidden.
+            </Text>
+          </View>
+        )}
+
+        {guestStage === 'FORM' && (
+          <View style={styles.fullWidthSection}>
+            <TouchableOpacity style={styles.switchSpectateBanner} onPress={switchGuestToSpectate}>
+              <Text style={styles.switchSpectateBannerText}>
+                Just want to watch live timer & stats? Switch to Spectator View →
+              </Text>
+            </TouchableOpacity>
+
+            {guestSubmittedWordCount > 0 && (
+              <View style={styles.successBanner}>
+                <Text style={styles.successBannerText}>
+                  You already tossed {guestSubmittedWordCount} words into Room {guestRoomCode}!
+                </Text>
+              </View>
+            )}
+            <WordBatchForm
+              inputs={guestInputs}
+              onChangeInputs={setGuestInputs}
+              onSubmit={handleGuestSubmit}
+              isSubmitting={isGuestSubmitting}
+            />
+          </View>
+        )}
+
+        {guestStage === 'DONE' && (
+          <View style={styles.card}>
+            <Text style={[styles.cardTitle, { color: '#16a34a' }]}>Tossed in the Bowl!</Text>
+            <Text style={styles.cardSub}>
+              Added {guestLastBatchCount} words to Room {guestRoomCode} ({guestSubmittedWordCount}{' '}
+              total from you).
+            </Text>
+            <Text style={[styles.helperNote, { marginTop: 12 }]}>
+              Want to watch the live countdown, scores & words remaining without spoiling any words?
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.btnSpectate, { marginTop: 20, width: '100%' }]}
+              onPress={switchGuestToSpectate}
+            >
+              <Text style={styles.btnText}>Watch Live Scoreboard & Timer</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.btnOutline, { marginTop: 10, width: '100%' }]}
+              onPress={switchGuestToForm}
+            >
+              <Text style={styles.btnOutlineText}>+ Toss 5+ More Words</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.exitDoneBtn, { marginTop: 10 }]}
+              onPress={() => {
+                clearGuestDraft(guestRoomCode);
+                exitGuestRoom();
+              }}
+            >
+              <Text style={styles.exitLinkText}>Done / Back to Home</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </ScrollView>
+    );
+  };
+
+  // --- RENDERERS: HOST & GAMEPLAY ---
+  const renderGameTopBar = (onColoredBackground = false) => (
+    <View style={styles.gameTopBar}>
+      {roomCode && !isOfflineRoom ? (
+        <View style={[styles.gameRoomBadge, onColoredBackground && styles.gameRoomBadgeOnColor]}>
+          <Text
+            style={[
+              styles.gameRoomBadgeText,
+              onColoredBackground && styles.gameRoomBadgeTextOnColor,
+            ]}
+          >
+            Room {roomCode}
+            {spectatorCount > 0 ? ` • ${spectatorCount} watching` : ''}
+          </Text>
+        </View>
+      ) : (
+        <View />
+      )}
+      <TouchableOpacity
+        style={[styles.quitGameBtn, onColoredBackground && styles.quitGameBtnOnColor]}
+        onPress={handleQuitGame}
+      >
+        <Text
+          style={[styles.quitGameBtnText, onColoredBackground && styles.quitGameBtnTextOnColor]}
+        >
+          ✕ Quit Game
+        </Text>
       </TouchableOpacity>
     </View>
   );
 
-  const renderHowTo = () => (
-    <ScrollView contentContainerStyle={styles.scrollContainer}>
-      <Text style={styles.header}>How to Play</Text>
-      <Text style={styles.rulesText}>
-        1. Press New Game.{'\n\n'}
-        2. Everyone adds difficult words to the "Big Bowl" (recommended at least 5 words per person). Then, press Start Game.{'\n\n'}
-        3. Divide into two teams and decide which team will start. Then, press Begin.{'\n\n'}
-        4. Play 3 rounds: {'\n\n'}
-          {'\t'} <Text style={{fontWeight:'bold'}}>Round 1 (Taboo):</Text> Describe the word using sentences, but don't say the word itself.{'\n\n'}
-          {'\t'} <Text style={{fontWeight:'bold'}}>Round 2 (Charades):</Text> Act it out. No talking!{'\n\n'}
-          {'\t'} <Text style={{fontWeight:'bold'}}>Round 3 (Password):</Text> One word clue only.{'\n\n'}
-        5. Pass the device to the other team when the timer runs out.{'\n\n'}
-        6. Good luck and have fun!{'\n\n'}
-      </Text>
-      <TouchableOpacity style={styles.btnSecondary} onPress={() => setScreen('HOME')}>
-        <Text style={styles.btnText}>Back</Text>
+  const renderHome = () => {
+    const cleanJoinCode = joinCodeInput.replace(/\D/g, '').slice(0, 4);
+    const canJoin = ROOM_CODE_RE.test(cleanJoinCode);
+    const hasResumableGame = pausedScreen !== null && words.length >= MIN_BATCH_WORDS;
+
+    return (
+      <ScrollView
+        contentContainerStyle={styles.scrollCenterContainer}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.title}>Big Bowl</Text>
+        <Text style={styles.subtitle}>A word party game</Text>
+
+        {hasResumableGame && (
+          <View style={styles.resumeCard}>
+            <Text style={styles.resumeBadge}>GAME IN PROGRESS</Text>
+            <Text style={styles.resumeSummary}>
+              Round {roundIndex + 1}: {ROUNDS[roundIndex]?.name ?? ''} • Team 1: {team1Score} – Team
+              2: {team2Score}
+            </Text>
+            <Text style={styles.resumeMeta}>
+              {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} left
+              {pausedScreen === 'GAMEPLAY' && pausedTimeLeft ? ` • ${pausedTimeLeft}s left` : ''}
+            </Text>
+            <TouchableOpacity style={styles.resumeBtn} onPress={handleResumeGame}>
+              <Text style={styles.btnText}>Resume Game</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        <TouchableOpacity
+          style={styles.btnPrimary}
+          onPress={handleNewGamePress}
+          disabled={isCreatingRoom}
+        >
+          {isCreatingRoom ? (
+            <ActivityIndicator color="#ffffff" />
+          ) : (
+            <Text style={styles.btnText}>New Game (Host Room)</Text>
+          )}
+        </TouchableOpacity>
+
+        <View style={styles.joinDividerRow}>
+          <View style={styles.joinDividerLine} />
+          <Text style={styles.joinDividerLabel}>OR JOIN AN EXISTING ROOM</Text>
+          <View style={styles.joinDividerLine} />
+        </View>
+
+        <View style={styles.joinCard}>
+          <Text style={styles.joinCardLabel}>Enter 4-Digit Room Code</Text>
+          <View style={styles.joinInputFullWrap}>
+            <TextInput
+              style={styles.joinCodeInput}
+              placeholder="4829"
+              placeholderTextColor="#9ca3af"
+              keyboardType="number-pad"
+              inputMode="numeric"
+              maxLength={4}
+              value={joinCodeInput}
+              onChangeText={(txt) => setJoinCodeInput(txt.replace(/\D/g, '').slice(0, 4))}
+              onSubmitEditing={() => {
+                if (canJoin) void enterGuestRoom(cleanJoinCode, 'FORM');
+              }}
+            />
+          </View>
+
+          <View style={styles.joinActionRow}>
+            <TouchableOpacity
+              style={[styles.joinActionBtn, styles.joinWordsBtn, !canJoin && styles.joinBtnDisabled]}
+              disabled={!canJoin}
+              onPress={() => void enterGuestRoom(cleanJoinCode, 'FORM')}
+            >
+              <Text style={styles.joinBtnText}>Add Words</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.joinActionBtn,
+                styles.joinSpectateBtn,
+                !canJoin && styles.joinBtnDisabled,
+              ]}
+              disabled={!canJoin}
+              onPress={() => void enterGuestRoom(cleanJoinCode, 'SPECTATE')}
+            >
+              <Text style={styles.joinBtnText}>Spectate</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScrollView>
+    );
+  };
+
+  const renderLobby = () => (
+    <ScrollView
+      contentContainerStyle={styles.scrollCenterContainer}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Text style={styles.header}>Host Lobby</Text>
+
+      {roomCode && !isOfflineRoom ? (
+        <View style={styles.qrLobbyCard}>
+          <Text style={styles.roomCodeLabel}>ROOM CODE • HOST PHONE</Text>
+          <Text style={styles.roomCodeDigits}>{roomCode.split('').join(' ')}</Text>
+
+          <View style={{ marginVertical: 12 }}>
+            <QRCodeMatrix value={joinUrl} size={172} />
+          </View>
+
+          <Text style={styles.scanHint}>
+            Scan QR to toss in 5+ words or watch live timer & scores as a spectator!
+          </Text>
+
+          <TouchableOpacity style={styles.copyLinkBtn} onPress={handleCopyJoinLink}>
+            <Text style={styles.copyLinkText}>
+              {copiedLink ? '✓ Copied Join Link!' : 'Copy Join Link'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={styles.offlineBanner}>
+          <Text style={styles.offlineBannerTitle}>Offline Single-Phone Mode</Text>
+          <Text style={styles.offlineBannerSub}>
+            Could not reach the room server—pass this phone around to add batches of 5+ words!
+          </Text>
+        </View>
+      )}
+
+      {/* Live Bowl Count Card */}
+      <View style={styles.bowlCountCard}>
+        <View style={styles.bowlCountHeader}>
+          <View style={styles.bowlCountTextWrap}>
+            <Text style={styles.bowlCountNumber}>{totalLobbyWords}</Text>
+            <Text style={styles.bowlCountLabel}>Total Words in Bowl</Text>
+          </View>
+
+          {roomCode && !isOfflineRoom && (
+            <TouchableOpacity
+              style={styles.refreshBtn}
+              onPress={() => void refreshRoomStatus(roomCode, false)}
+              disabled={isRefreshingRoom}
+            >
+              {isRefreshingRoom ? (
+                <ActivityIndicator size="small" color="#1d4ed8" />
+              ) : (
+                <Text style={styles.refreshBtnText}>↻ Refresh</Text>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {roomCode && !isOfflineRoom && (
+          <Text style={styles.bowlBreakdownText}>
+            {remoteWordCount} from {remoteSubmissions} remote{' '}
+            {remoteSubmissions === 1 ? 'submission' : 'submissions'} • {hostWords.length} added on
+            this phone • {spectatorCount} {spectatorCount === 1 ? 'spectator' : 'spectators'} •{' '}
+            {hostSocketStatus === 'connected' ? '● Live' : 'Syncing...'}
+          </Text>
+        )}
+      </View>
+
+      {hostAddedNotice && (
+        <View style={styles.successBanner}>
+          <Text style={styles.successBannerText}>{hostAddedNotice}</Text>
+        </View>
+      )}
+
+      {/* Collapsible Host Local Word Entry */}
+      <View style={styles.hostWordsSection}>
+        <TouchableOpacity
+          style={styles.btnOutline}
+          onPress={() => {
+            setHostAddedNotice(null);
+            setShowHostWordForm((prev) => !prev);
+          }}
+        >
+          <Text style={styles.btnOutlineText}>
+            {showHostWordForm
+              ? 'Hide Word Entry Form'
+              : hostWords.length > 0
+                ? `+ Add More Words on This Phone (${hostWords.length} added)`
+                : '+ Add Words on This Phone'}
+          </Text>
+        </TouchableOpacity>
+
+        {showHostWordForm && (
+          <View style={styles.hostFormCard}>
+            <WordBatchForm
+              inputs={hostBatchInputs}
+              onChangeInputs={setHostBatchInputs}
+              onSubmit={handleHostAddBatch}
+            />
+          </View>
+        )}
+      </View>
+
+      <View style={styles.divider} />
+
+      <TouchableOpacity
+        style={[
+          styles.btnPrimary,
+          { backgroundColor: '#22c55e' },
+          isStartingGame && { opacity: 0.7 },
+        ]}
+        onPress={() => void startGame()}
+        disabled={isStartingGame}
+      >
+        {isStartingGame ? (
+          <ActivityIndicator color="#ffffff" />
+        ) : (
+          <Text style={styles.btnText}>
+            {totalLobbyWords >= MIN_BATCH_WORDS
+              ? `Start Game (${totalLobbyWords} Words)`
+              : 'Start Game (Checks Latest Words)'}
+          </Text>
+        )}
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={[styles.btnSecondary, { backgroundColor: '#ef4444' }]}
+        onPress={handleLeaveLobby}
+        disabled={isStartingGame}
+      >
+        <Text style={styles.btnText}>Cancel Room</Text>
       </TouchableOpacity>
     </ScrollView>
   );
 
-  const renderLobby = () => (
-    <View style={styles.centerContainer}>
-      <Text style={styles.header}>Word Bank</Text>
-      <Text style={styles.subtitle}>Count: {words.length}</Text>
-
-      <TextInput
-        style={styles.input}
-        placeholder="Enter a word/phrase"
-        value={inputValue}
-        onChangeText={setInputValue}
-        maxLength={30}
-      />
-
-      <TouchableOpacity
-        style={styles.btnSmall}
-        onPress={() => {
-          if(inputValue.trim().length > 0) {
-            setWords([...words, inputValue.trim()]);
-            setInputValue("");
-          }
-        }}
-      >
-        <Text style={styles.btnText}>Add Word</Text>
-      </TouchableOpacity>
-
-      <View style={styles.divider} />
-
-      {words.length >= 5 && (
-      <TouchableOpacity style={[styles.btnPrimary, {backgroundColor: '#4ade80'}]} onPress={startGame}>
-        <Text style={styles.btnText}>Start Game</Text>
-      </TouchableOpacity>
-      )}
-      <TouchableOpacity style={[styles.btnSecondary, {backgroundColor: '#f87171'}]} onPress={handleBack}>
-        <Text style={styles.btnText}>Back</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
   const renderTurnStart = () => (
-    <View style={styles.centerContainer}>
-      <Text style={styles.header}>Round {roundIndex + 1}</Text>
-      <Text style={styles.subHeader}>{ROUNDS[roundIndex].name}</Text>
-      <Text style={styles.text}>{ROUNDS[roundIndex].desc}</Text>
+    <View style={styles.gameScreenWrap}>
+      {renderGameTopBar(false)}
+      <View style={styles.centerContainer}>
+        <Text style={styles.header}>Round {roundIndex + 1}</Text>
+        <Text style={styles.subHeader}>{ROUNDS[roundIndex].name}</Text>
+        <Text style={styles.text}>{ROUNDS[roundIndex].desc}</Text>
 
-      <View style={styles.scoreBoard}>
-        <Text style={styles.scoreText}>Team 1: {team1Score}</Text>
-        <Text style={styles.scoreText}>Team 2: {team2Score}</Text>
+        <View style={styles.scoreBoard}>
+          <Text style={styles.scoreText}>Team 1: {team1Score}</Text>
+          <Text style={styles.scoreText}>Team 2: {team2Score}</Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Team {currentTeam}&apos;s Turn</Text>
+          <Text style={styles.cardSub}>Words remaining: {activeWords.length}</Text>
+        </View>
+
+        <TouchableOpacity style={styles.btnPrimary} onPress={startTurn}>
+          <Text style={styles.btnText}>Begin</Text>
+        </TouchableOpacity>
       </View>
-
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Team {currentTeam}'s Turn</Text>
-        <Text style={styles.cardSub}>Words remaining: {activeWords.length}</Text>
-      </View>
-
-      <TouchableOpacity style={styles.btnPrimary} onPress={startTurn}>
-        <Text style={styles.btnText}>Begin</Text>
-      </TouchableOpacity>
     </View>
   );
 
   const renderGameplay = () => (
-    <View style={styles.centerContainer}>
-      <Text style={[styles.timer, {color: timeLeft <= 10 ? 'red' : '#333'}]}>
-        Time Left: {'\n'}{timeLeft}
-      </Text>
+    <View style={styles.gameScreenWrap}>
+      {renderGameTopBar(false)}
+      <View style={styles.centerContainer}>
+        <Text style={[styles.timer, { color: timeLeft <= 10 ? '#dc2626' : '#1f2937' }]}>
+          Time Left:{'\n'}
+          {timeLeft}
+        </Text>
 
-      <Text style={[styles.words, {color: '#333'}]}>
-        Words Remaining: {activeWords.length}
-      </Text>
+        <Text style={[styles.words, { color: '#374151' }]}>
+          Words Remaining: {activeWords.length}
+        </Text>
 
-      <View style={styles.wordCard}>
-        <Text style={styles.wordText}>{currentWord}</Text>
+        <View style={styles.wordCard}>
+          <Text style={styles.wordText}>{currentWord}</Text>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.btnPrimary, { backgroundColor: '#22c55e', height: 80 }]}
+          onPress={handleCorrect}
+        >
+          <Text style={[styles.btnText, { fontSize: 24 }]}>Correct!</Text>
+        </TouchableOpacity>
       </View>
-
-      <TouchableOpacity
-        style={[styles.btnPrimary, {backgroundColor: '#4ade80', height: 80}]}
-        onPress={handleCorrect}
-      >
-        <Text style={[styles.btnText, {fontSize: 24}]}>Correct!</Text>
-      </TouchableOpacity>
     </View>
   );
 
   const renderTimesUp = () => (
-    <View style={[styles.centerContainer, {backgroundColor: '#ef4444'}]}>
-      <Text style={[styles.header, {color: 'white', fontSize: 50}]}>Time's Up!</Text>
-      <TouchableOpacity style={styles.btnSecondary} onPress={handleSkipOrTimeUp}>
-        <Text style={styles.btnText}>Pass Device to Next Team</Text>
-      </TouchableOpacity>
+    <View style={[styles.gameScreenWrap, { backgroundColor: '#ef4444' }]}>
+      {renderGameTopBar(true)}
+      <View style={styles.centerContainer}>
+        <Text style={[styles.header, { color: 'white', fontSize: 50 }]}>Time&apos;s Up!</Text>
+        <TouchableOpacity style={styles.btnSecondary} onPress={handleSkipOrTimeUp}>
+          <Text style={styles.btnText}>Pass Device to Next Team</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 
   const renderRoundOver = () => (
-    <View style={[styles.centerContainer, {backgroundColor: '#4ade80'}]}>
-      <Text style={[styles.header, {color: 'white'}]}>Round Complete!</Text>
-      <TouchableOpacity style={styles.btnSecondary} onPress={nextRound}>
-        <Text style={styles.btnText}>Continue</Text>
-      </TouchableOpacity>
+    <View style={[styles.gameScreenWrap, { backgroundColor: '#22c55e' }]}>
+      {renderGameTopBar(true)}
+      <View style={styles.centerContainer}>
+        <Text style={[styles.header, { color: 'white' }]}>Round Complete!</Text>
+        <TouchableOpacity style={styles.btnSecondary} onPress={nextRound}>
+          <Text style={styles.btnText}>Continue</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 
   const renderGameOver = () => {
     let winner = "It's a Tie!";
-    if (team1Score > team2Score) winner = "Team 1 Wins!";
-    if (team2Score > team1Score) winner = "Team 2 Wins!";
+    if (team1Score > team2Score) winner = 'Team 1 Wins!';
+    if (team2Score > team1Score) winner = 'Team 2 Wins!';
 
     return (
       <View style={styles.centerContainer}>
-        <Text style={[styles.header, {color: '#ef4444'}]}>{winner}</Text>
+        <Text style={[styles.header, { color: '#ef4444' }]}>{winner}</Text>
         <View style={styles.scoreBoard}>
-          <Text style={[styles.scoreText, {fontSize: 24}]}>Team 1: {team1Score}</Text>
-          <Text style={[styles.scoreText, {fontSize: 24}]}>Team 2: {team2Score}</Text>
+          <Text style={[styles.scoreText, { fontSize: 24 }]}>Team 1: {team1Score}</Text>
+          <Text style={[styles.scoreText, { fontSize: 24 }]}>Team 2: {team2Score}</Text>
         </View>
         <TouchableOpacity style={styles.btnPrimary} onPress={resetGame}>
           <Text style={styles.btnText}>Play Again</Text>
         </TouchableOpacity>
       </View>
     );
-  };
-
-  const handleBack = () => {
-    // 1. If the lobby is empty, just go back immediately
-    if (words.length === 0) {
-      resetGame();
-      return;
-    }
-
-    // 2. Handle Web Browsers (Alert.alert doesn't always look good on web)
-    if (Platform.OS === 'web') {
-      const confirmed = window.confirm("Are you sure you want to leave? Your words will be lost.");
-      if (confirmed) resetGame();
-    }
-    // 3. Handle iOS and Android
-    else {
-      Alert.alert(
-        "Leave Lobby?", // Title
-        "Are you sure you want to leave? Your words will be lost.", // Message
-        [
-          { text: "Cancel", style: "cancel" }, // Button 1
-          { text: "Leave", style: "destructive", onPress: resetGame } // Button 2
-        ]
-      );
-    }
   };
 
   if (!appIsReady) {
@@ -357,11 +1633,19 @@ export default function App() {
     );
   }
 
+  if (guestRoomCode !== null) {
+    return (
+      <View style={styles.container}>
+        <StatusBar style="dark" />
+        {renderGuestView()}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
-      <StatusBar style="auto" />
+      <StatusBar style="dark" />
       {screen === 'HOME' && renderHome()}
-      {screen === 'HOW_TO' && renderHowTo()}
       {screen === 'LOBBY' && renderLobby()}
       {screen === 'TURN_START' && renderTurnStart()}
       {screen === 'GAMEPLAY' && renderGameplay()}
@@ -375,167 +1659,591 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#ffffff',
   },
-  scrollContainer: {
-    padding: 30,
+  gameScreenWrap: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+  },
+  gameTopBar: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingTop: 14,
+  },
+  gameRoomBadge: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    backgroundColor: '#f1f5f9',
+  },
+  gameRoomBadgeOnColor: {
+    backgroundColor: 'rgba(0, 0, 0, 0.2)',
+  },
+  gameRoomBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  gameRoomBadgeTextOnColor: {
+    color: '#ffffff',
+  },
+  quitGameBtn: {
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+  },
+  quitGameBtnOnColor: {
+    backgroundColor: 'rgba(0, 0, 0, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+  },
+  quitGameBtnText: {
+    color: '#dc2626',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  quitGameBtnTextOnColor: {
+    color: '#ffffff',
+  },
+  resumeCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1.5,
+    borderColor: '#86efac',
+    borderRadius: 18,
+    padding: 16,
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  resumeBadge: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#15803d',
+    letterSpacing: 1,
+    marginBottom: 4,
+  },
+  resumeSummary: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#14532d',
+    textAlign: 'center',
+  },
+  resumeMeta: {
+    fontSize: 13,
+    color: '#166534',
+    marginTop: 2,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  resumeBtn: {
+    backgroundColor: '#16a34a',
+    paddingVertical: 13,
+    paddingHorizontal: 24,
+    borderRadius: 26,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   centerContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 0,
-    // width: '100%',
+    padding: 20,
+  },
+  scrollCenterContainer: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+  },
+  fullWidthSection: {
+    width: '100%',
+    maxWidth: 420,
   },
   title: {
-    fontSize: 42,
+    fontSize: 48,
     fontWeight: 'bold',
-    marginBottom: 10,
-    color: '#333',
-  },
-  subtitle: {
-    fontSize: 18,
-    color: '#666',
-    marginBottom: 40,
+    marginBottom: 8,
+    color: '#111827',
   },
   header: {
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: 'bold',
-    marginBottom: 20,
+    marginBottom: 14,
     textAlign: 'center',
+    color: '#111827',
   },
   subHeader: {
     fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 10,
-    color: '#3b82f6',
+    fontWeight: '600',
+    color: '#2563eb',
+    marginBottom: 5,
+  },
+  subtitle: {
+    fontSize: 18,
+    color: '#6b7280',
+    marginBottom: 30,
   },
   text: {
     fontSize: 16,
     textAlign: 'center',
     marginBottom: 20,
-    lineHeight: 24,
+    paddingHorizontal: 10,
+    color: '#374151',
   },
-  rulesText: {
-    fontSize: 16,
-    textAlign: 'left',
-    marginBottom: 5,
+  helperNote: {
+    fontSize: 14,
+    color: '#6b7280',
+    textAlign: 'center',
     lineHeight: 20,
   },
-  input: {
-    borderWidth: 1,
-    borderColor: '#ccc',
-    padding: 15,
-    width: '80%',
-    borderRadius: 8,
-    marginBottom: 15,
-    fontSize: 18,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: '#eee',
-    width: '80%',
-    marginVertical: 20,
-  },
-  scoreBoard: {
-    flexDirection: 'column',
+  // Home Join Card
+  joinDividerRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
     width: '100%',
-    marginBottom: 30,
-    padding: 15,
-    backgroundColor: '#f3f4f6',
+    maxWidth: 340,
+    marginVertical: 22,
+  },
+  joinDividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#e5e7eb',
+  },
+  joinDividerLabel: {
+    marginHorizontal: 10,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#9ca3af',
+    letterSpacing: 0.8,
+  },
+  joinCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#f9fafb',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  joinCardLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+    marginBottom: 10,
+  },
+  joinInputFullWrap: {
+    width: '100%',
+    marginBottom: 12,
+  },
+  joinCodeInput: {
+    width: '100%',
+    minWidth: 0,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#d1d5db',
     borderRadius: 10,
+    paddingVertical: 12,
+    paddingLeft: 18,
+    paddingRight: 12,
+    fontSize: 24,
+    fontWeight: '700',
+    letterSpacing: 6,
+    textAlign: 'center',
+    color: '#111827',
   },
-  scoreText: {
-    fontSize: 18,
-    fontWeight: 'bold',
+  joinActionRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
   },
-  card: {
+  joinActionBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  joinWordsBtn: {
+    backgroundColor: '#2563eb',
+  },
+  joinSpectateBtn: {
+    backgroundColor: '#4f46e5',
+  },
+  joinBtnDisabled: {
+    backgroundColor: '#9ca3af',
+  },
+  joinBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  // Role Picker & Guest Switching
+  rolePickBadge: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1d4ed8',
+    backgroundColor: '#dbeafe',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    marginBottom: 10,
+    overflow: 'hidden',
+    letterSpacing: 1,
+  },
+  roleOptionHint: {
+    fontSize: 12,
+    color: '#6b7280',
+    textAlign: 'center',
+    marginTop: 4,
+    paddingHorizontal: 6,
+  },
+  switchSpectateBanner: {
+    width: '100%',
+    backgroundColor: '#eef2ff',
+    borderColor: '#c7d2fe',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+    alignItems: 'center',
+  },
+  switchSpectateBannerText: {
+    color: '#4338ca',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  btnSpectate: {
+    backgroundColor: '#4f46e5',
+    paddingVertical: 15,
+    paddingHorizontal: 24,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exitDoneBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  // QR Lobby Card
+  qrLobbyCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#f8fafc',
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  roomCodeLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748b',
+    letterSpacing: 1,
+  },
+  roomCodeDigits: {
+    fontSize: 38,
+    fontWeight: '800',
+    color: '#0f172a',
+    letterSpacing: 4,
+    marginTop: 2,
+  },
+  scanHint: {
+    fontSize: 13,
+    color: '#475569',
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 10,
+  },
+  copyLinkBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 20,
     backgroundColor: '#e0f2fe',
-    padding: 20,
+  },
+  copyLinkText: {
+    color: '#0369a1',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  offlineBanner: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#fef3c7',
+    borderColor: '#fde68a',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+    alignItems: 'center',
+  },
+  offlineBannerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#92400e',
+    marginBottom: 4,
+  },
+  offlineBannerSub: {
+    fontSize: 13,
+    color: '#92400e',
+    textAlign: 'center',
+  },
+  // Bowl Status Card
+  bowlCountCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#eff6ff',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    marginBottom: 12,
+  },
+  bowlCountHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  bowlCountTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    marginRight: 12,
+  },
+  bowlCountNumber: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#1e3a8a',
+  },
+  bowlCountLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1e40af',
+  },
+  refreshBtn: {
+    backgroundColor: '#dbeafe',
+    paddingVertical: 9,
+    paddingHorizontal: 14,
     borderRadius: 10,
-    marginBottom: 30,
-    width: '80%',
+    minWidth: 96,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  refreshBtnText: {
+    color: '#1d4ed8',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  bowlBreakdownText: {
+    fontSize: 12,
+    color: '#3b82f6',
+    marginTop: 8,
+    lineHeight: 18,
+  },
+  successBanner: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#dcfce7',
+    borderColor: '#86efac',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 12,
     alignItems: 'center',
   },
-  cardTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    marginBottom: 5,
+  successBannerText: {
+    color: '#166534',
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
   },
-  cardSub: {
-    fontSize: 16,
-    color: '#555',
-  },
-  wordCard: {
-    padding: 40,
-    borderWidth: 2,
-    borderColor: '#333',
-    borderRadius: 15,
-    marginBottom: 50,
-    width: '90%',
+  hostWordsSection: {
+    width: '100%',
+    maxWidth: 380,
     alignItems: 'center',
   },
-  wordText: {
-    fontSize: 40,
-    fontWeight: 'bold',
-    textAlign: 'center',
+  hostFormCard: {
+    width: '100%',
+    backgroundColor: '#f9fafb',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    marginTop: 10,
   },
-  timer: {
-    textAlign: 'center',
-    fontSize: 60,
-    fontWeight: 'bold',
-    marginBottom: 30,
+  // Guest Top Row
+  roomTopRow: {
+    width: '100%',
+    maxWidth: 420,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
   },
-  words: {
-    textAlign: 'center',
-    fontSize: 20,
-    marginBottom: 30,
+  roomPill: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#bfdbfe',
+    borderWidth: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 20,
   },
+  roomPillText: {
+    color: '#1d4ed8',
+    fontWeight: '700',
+    fontSize: 13,
+    letterSpacing: 0.8,
+  },
+  exitLinkBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  exitLinkText: {
+    color: '#6b7280',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  statusBox: {
+    padding: 30,
+    alignItems: 'center',
+  },
+  // Shared Buttons
   btnPrimary: {
     backgroundColor: '#3b82f6',
     paddingVertical: 15,
-    paddingHorizontal: 40,
+    paddingHorizontal: 28,
     borderRadius: 30,
-    marginBottom: 15,
-    width: '80%',
+    marginVertical: 8,
+    width: '100%',
+    maxWidth: 340,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   btnSecondary: {
-    backgroundColor: '#9ca3af',
-    paddingVertical: 15,
-    paddingHorizontal: 40,
+    backgroundColor: '#6b7280',
+    paddingVertical: 12,
+    paddingHorizontal: 28,
     borderRadius: 30,
-    marginBottom: 15,
-    width: '80%',
+    marginVertical: 8,
+    width: '100%',
+    maxWidth: 340,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  btnSmall: {
-    backgroundColor: '#3b82f6',
-    paddingVertical: 10,
+  btnOutline: {
+    borderWidth: 1.5,
+    borderColor: '#3b82f6',
+    backgroundColor: '#ffffff',
+    paddingVertical: 11,
     paddingHorizontal: 20,
-    borderRadius: 20,
-    marginBottom: 150,
+    borderRadius: 12,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnOutlineText: {
+    color: '#2563eb',
+    fontSize: 15,
+    fontWeight: '700',
   },
   btnText: {
     color: 'white',
     fontSize: 18,
     fontWeight: 'bold',
+    textAlign: 'center',
   },
-
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: '#fff',
-    justifyContent: 'center',
+  divider: {
+    height: 1,
+    backgroundColor: '#e5e7eb',
+    width: '100%',
+    maxWidth: 380,
+    marginVertical: 16,
+  },
+  // Gameplay Cards & Text
+  card: {
+    backgroundColor: '#f3f4f6',
+    padding: 24,
+    borderRadius: 20,
+    alignItems: 'center',
+    marginVertical: 16,
+    width: '100%',
+    maxWidth: 380,
+  },
+  cardTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 8,
+    color: '#111827',
+    textAlign: 'center',
+  },
+  cardSub: {
+    fontSize: 16,
+    color: '#4b5563',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  wordCard: {
+    backgroundColor: '#fef3c7',
+    borderWidth: 2,
+    borderColor: '#f59e0b',
+    padding: 40,
+    borderRadius: 20,
+    marginVertical: 30,
+    width: '90%',
+    maxWidth: 400,
     alignItems: 'center',
   },
+  wordText: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    color: '#1f2937',
+  },
+  timer: {
+    textAlign: 'center',
+    fontSize: 48,
+    fontWeight: '900',
+  },
+  words: {
+    marginTop: 20,
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  scoreBoard: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    width: '100%',
+    maxWidth: 380,
+    marginBottom: 10,
+  },
+  scoreText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+  },
   loadingText: {
-    marginTop: 15,
+    marginTop: 10,
     fontSize: 16,
-    color: '#3b82f6',
-    fontWeight: '600',
-    fontStyle: 'italic',
+    color: '#6b7280',
   },
 });
