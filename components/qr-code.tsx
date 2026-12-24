@@ -53,7 +53,7 @@ export function QRCodeMatrix({
     };
   }, [value, size]);
 
-  const quietZone = Math.max(12, cellSize * 2);
+  const quietZone = Math.max(8, cellSize * 2);
 
   return (
     <View

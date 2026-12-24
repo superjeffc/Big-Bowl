@@ -72,7 +72,7 @@ export function WordBatchForm({
   return (
     <View style={styles.container}>
       <Text style={styles.helperText}>
-        Enter at least {MIN_BATCH_WORDS} words or short phrases (nouns, celebrities, inside jokes).
+        Enter {MIN_BATCH_WORDS}+ words or short phrases (nouns, people, inside jokes).
       </Text>
 
       {inputs.map((val, idx) => {
@@ -151,22 +151,22 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   helperText: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#4b5563',
     textAlign: 'center',
-    marginBottom: 14,
-    lineHeight: 20,
+    marginBottom: 8,
+    lineHeight: 17,
   },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
-    marginBottom: 10,
+    marginBottom: 6,
   },
   indexBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: '#eff6ff',
     alignItems: 'center',
     justifyContent: 'center',
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   indexBadgeText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     color: '#2563eb',
   },
@@ -189,16 +189,16 @@ const styles = StyleSheet.create({
     borderColor: '#d1d5db',
     backgroundColor: '#ffffff',
     color: '#111827',
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    fontSize: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    fontSize: 15,
   },
   removeBtn: {
-    marginLeft: 8,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    marginLeft: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: '#fee2e2',
     alignItems: 'center',
     justifyContent: 'center',
@@ -206,29 +206,29 @@ const styles = StyleSheet.create({
   },
   removeBtnText: {
     color: '#dc2626',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   addRowBtn: {
     alignSelf: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#93c5fd',
     backgroundColor: '#eff6ff',
     marginTop: 2,
-    marginBottom: 16,
+    marginBottom: 8,
   },
   addRowBtnText: {
     color: '#1d4ed8',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
   submitBtn: {
     backgroundColor: '#22c55e',
-    paddingVertical: 15,
-    paddingHorizontal: 20,
+    paddingVertical: 11,
+    paddingHorizontal: 18,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -238,7 +238,7 @@ const styles = StyleSheet.create({
   },
   submitBtnText: {
     color: '#ffffff',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bigbowl-v4';
+const CACHE_NAME = 'bigbowl-v5';
 const PRECACHE_URLS = [
   '/',
   '/site.webmanifest',

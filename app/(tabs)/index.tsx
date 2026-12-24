@@ -1164,12 +1164,11 @@ export default function App() {
           <View style={styles.roomPill}>
             <Text style={styles.roomPillText}>ROOM {guestRoomCode}</Text>
           </View>
+          <Text style={styles.roomTopTitle}>Big Bowl</Text>
           <TouchableOpacity onPress={exitGuestRoom} style={styles.exitLinkBtn}>
-            <Text style={styles.exitLinkText}>Exit Room</Text>
+            <Text style={styles.exitLinkText}>Exit</Text>
           </TouchableOpacity>
         </View>
-
-        <Text style={styles.header}>Big Bowl</Text>
 
         {guestStage === 'CHECKING' && (
           <View style={styles.statusBox}>
@@ -1185,7 +1184,7 @@ export default function App() {
               {guestErrorMsg ?? `Room ${guestRoomCode} was not found or expired.`}
             </Text>
             <TouchableOpacity
-              style={[styles.btnPrimary, { marginTop: 20 }]}
+              style={[styles.btnPrimary, { marginTop: 14 }]}
               onPress={exitGuestRoom}
             >
               <Text style={styles.btnText}>Back to Home</Text>
@@ -1204,23 +1203,23 @@ export default function App() {
             </Text>
 
             <TouchableOpacity
-              style={[styles.btnPrimary, { marginTop: 22, width: '100%' }]}
+              style={[styles.btnPrimary, { marginTop: 14, width: '100%' }]}
               onPress={switchGuestToForm}
             >
               <Text style={styles.btnText}>Add Words to Bowl (5+)</Text>
             </TouchableOpacity>
             <Text style={styles.roleOptionHint}>
-              Submit your words now, then watch the live timer & scoreboard.
+              Submit words now, then watch the live timer & scoreboard.
             </Text>
 
             <TouchableOpacity
-              style={[styles.btnSpectate, { marginTop: 14, width: '100%' }]}
+              style={[styles.btnSpectate, { marginTop: 10, width: '100%' }]}
               onPress={switchGuestToSpectate}
             >
               <Text style={styles.btnText}>Join as Spectator Only</Text>
             </TouchableOpacity>
             <Text style={styles.roleOptionHint}>
-              See live timer, scores & bowl count — words stay completely hidden.
+              Watch live timer, scores & bowl count — words stay hidden.
             </Text>
           </View>
         )}
@@ -1229,7 +1228,7 @@ export default function App() {
           <View style={styles.fullWidthSection}>
             <TouchableOpacity style={styles.switchSpectateBanner} onPress={switchGuestToSpectate}>
               <Text style={styles.switchSpectateBannerText}>
-                Just want to watch live timer & stats? Switch to Spectator View →
+                Watch live timer & scores instead? Switch to Spectator →
               </Text>
             </TouchableOpacity>
 
@@ -1256,26 +1255,26 @@ export default function App() {
               Added {guestLastBatchCount} words to Room {guestRoomCode} ({guestSubmittedWordCount}{' '}
               total from you).
             </Text>
-            <Text style={[styles.helperNote, { marginTop: 12 }]}>
-              Want to watch the live countdown, scores & words remaining without spoiling any words?
+            <Text style={[styles.helperNote, { marginTop: 8 }]}>
+              Watch the live countdown, scores & remaining words without spoilers.
             </Text>
 
             <TouchableOpacity
-              style={[styles.btnSpectate, { marginTop: 20, width: '100%' }]}
+              style={[styles.btnSpectate, { marginTop: 14, width: '100%' }]}
               onPress={switchGuestToSpectate}
             >
               <Text style={styles.btnText}>Watch Live Scoreboard & Timer</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.btnOutline, { marginTop: 10, width: '100%' }]}
+              style={[styles.btnOutline, { marginTop: 8, width: '100%' }]}
               onPress={switchGuestToForm}
             >
               <Text style={styles.btnOutlineText}>+ Toss 5+ More Words</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.exitDoneBtn, { marginTop: 10 }]}
+              style={[styles.exitDoneBtn, { marginTop: 6 }]}
               onPress={() => {
                 clearGuestDraft(guestRoomCode);
                 exitGuestRoom();
@@ -1345,17 +1344,19 @@ export default function App() {
                 {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} left
                 {pausedScreen === 'GAMEPLAY' && pausedTimeLeft ? ` • ${pausedTimeLeft}s left` : ''}
               </Text>
-              <TouchableOpacity style={styles.resumeBtn} onPress={handleResumeGame}>
-                <Text style={styles.btnText}>Resume Game</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.removeGameBtn}
-                onPress={handleRemovePausedGamePress}
-                accessibilityRole="button"
-                accessibilityLabel="Remove game in progress"
-              >
-                <Text style={styles.removeGameBtnText}>Remove Game</Text>
-              </TouchableOpacity>
+              <View style={styles.resumeActionRow}>
+                <TouchableOpacity style={styles.resumeBtn} onPress={handleResumeGame}>
+                  <Text style={styles.resumeBtnText}>Resume Game</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.removeGameBtn}
+                  onPress={handleRemovePausedGamePress}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove game in progress"
+                >
+                  <Text style={styles.removeGameBtnText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
 
@@ -1471,140 +1472,157 @@ export default function App() {
     );
   };
 
-  const renderLobby = () => (
-    <ScrollView
-      contentContainerStyle={styles.scrollCenterContainer}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Text style={styles.header}>Host Lobby</Text>
-
-      {roomCode && !isOfflineRoom ? (
-        <View style={styles.qrLobbyCard}>
-          <Text style={styles.roomCodeLabel}>ROOM CODE • HOST PHONE</Text>
-          <Text style={styles.roomCodeDigits}>{roomCode.split('').join(' ')}</Text>
-
-          <View style={{ marginVertical: 12 }}>
-            <QRCodeMatrix value={joinUrl} size={172} />
-          </View>
-
-          <Text style={styles.scanHint}>
-            Scan QR to toss in 5+ words or watch live timer & scores as a spectator!
-          </Text>
-
-          <TouchableOpacity style={styles.copyLinkBtn} onPress={handleCopyJoinLink}>
-            <Text style={styles.copyLinkText}>
-              {copiedLink ? '✓ Copied Join Link!' : 'Copy Join Link'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <View style={styles.offlineBanner}>
-          <Text style={styles.offlineBannerTitle}>Offline Single-Phone Mode</Text>
-          <Text style={styles.offlineBannerSub}>
-            Could not reach the room server—pass this phone around to add batches of 5+ words!
-          </Text>
-        </View>
-      )}
-
-      {/* Live Bowl Count Card */}
-      <View style={styles.bowlCountCard}>
-        <View style={styles.bowlCountHeader}>
-          <View style={styles.bowlCountTextWrap}>
-            <Text style={styles.bowlCountNumber}>{totalLobbyWords}</Text>
-            <Text style={styles.bowlCountLabel}>Total Words in Bowl</Text>
-          </View>
-
-          {roomCode && !isOfflineRoom && (
-            <TouchableOpacity
-              style={styles.refreshBtn}
-              onPress={() => void refreshRoomStatus(roomCode, false)}
-              disabled={isRefreshingRoom}
-            >
-              {isRefreshingRoom ? (
-                <ActivityIndicator size="small" color="#1d4ed8" />
-              ) : (
-                <Text style={styles.refreshBtnText}>↻ Refresh</Text>
-              )}
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {roomCode && !isOfflineRoom && (
-          <Text style={styles.bowlBreakdownText}>
-            {remoteWordCount} from {remoteSubmissions} remote{' '}
-            {remoteSubmissions === 1 ? 'submission' : 'submissions'} • {hostWords.length} added on
-            this phone • {spectatorCount} {spectatorCount === 1 ? 'spectator' : 'spectators'} •{' '}
-            {hostSocketStatus === 'connected' ? '● Live' : 'Syncing...'}
-          </Text>
-        )}
-      </View>
-
-      {hostAddedNotice && (
-        <View style={styles.successBanner}>
-          <Text style={styles.successBannerText}>{hostAddedNotice}</Text>
-        </View>
-      )}
-
-      {/* Collapsible Host Local Word Entry */}
-      <View style={styles.hostWordsSection}>
-        <TouchableOpacity
-          style={styles.btnOutline}
-          onPress={() => {
-            setHostAddedNotice(null);
-            setShowHostWordForm((prev) => !prev);
-          }}
+  const renderLobby = () => {
+    if (showHostWordForm) {
+      return (
+        <ScrollView
+          contentContainerStyle={styles.scrollCenterContainer}
+          keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.btnOutlineText}>
-            {showHostWordForm
-              ? 'Hide Word Entry Form'
-              : hostWords.length > 0
-                ? `+ Add More Words on This Phone (${hostWords.length} added)`
-                : '+ Add Words on This Phone'}
-          </Text>
-        </TouchableOpacity>
+          <View style={styles.roomTopRow}>
+            <View style={styles.roomPill}>
+              <Text style={styles.roomPillText}>
+                {roomCode && !isOfflineRoom ? `ROOM ${roomCode}` : 'OFFLINE'}
+              </Text>
+            </View>
+            <Text style={styles.roomTopTitle}>Add Words</Text>
+            <TouchableOpacity
+              onPress={() => setShowHostWordForm(false)}
+              style={styles.exitLinkBtn}
+            >
+              <Text style={styles.exitLinkText}>← Lobby</Text>
+            </TouchableOpacity>
+          </View>
 
-        {showHostWordForm && (
-          <View style={styles.hostFormCard}>
+          <View style={styles.fullWidthSection}>
             <WordBatchForm
               inputs={hostBatchInputs}
               onChangeInputs={setHostBatchInputs}
               onSubmit={handleHostAddBatch}
             />
           </View>
-        )}
-      </View>
+        </ScrollView>
+      );
+    }
 
-      <View style={styles.divider} />
-
-      <TouchableOpacity
-        style={[
-          styles.btnPrimary,
-          { backgroundColor: '#22c55e' },
-          isStartingGame && { opacity: 0.7 },
-        ]}
-        onPress={() => void startGame()}
-        disabled={isStartingGame}
+    return (
+      <ScrollView
+        contentContainerStyle={styles.scrollCenterContainer}
+        keyboardShouldPersistTaps="handled"
       >
-        {isStartingGame ? (
-          <ActivityIndicator color="#ffffff" />
+        <Text style={styles.lobbyHeader}>Host Lobby</Text>
+
+        {roomCode && !isOfflineRoom ? (
+          <View style={styles.qrLobbyCard}>
+            <View style={styles.qrLobbyRow}>
+              <QRCodeMatrix value={joinUrl} size={120} />
+              <View style={styles.qrLobbyInfo}>
+                <Text style={styles.roomCodeLabel}>ROOM CODE</Text>
+                <Text style={styles.roomCodeDigits} numberOfLines={1} adjustsFontSizeToFit>
+                  {roomCode.split('').join(' ')}
+                </Text>
+                <Text style={styles.scanHint}>Scan QR or enter code to add words or spectate</Text>
+                <TouchableOpacity style={styles.copyLinkBtn} onPress={handleCopyJoinLink}>
+                  <Text style={styles.copyLinkText}>
+                    {copiedLink ? '✓ Copied!' : 'Copy Join Link'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
         ) : (
-          <Text style={styles.btnText}>
-            {totalLobbyWords >= MIN_BATCH_WORDS
-              ? `Start Game (${totalLobbyWords} Words)`
-              : 'Start Game (Checks Latest Words)'}
-          </Text>
+          <View style={styles.offlineBanner}>
+            <Text style={styles.offlineBannerTitle}>Offline Single-Phone Mode</Text>
+            <Text style={styles.offlineBannerSub}>
+              Could not reach the room server—pass this phone around to add batches of 5+ words!
+            </Text>
+          </View>
         )}
-      </TouchableOpacity>
 
-      <TouchableOpacity
-        style={[styles.btnSecondary, { backgroundColor: '#ef4444' }]}
-        onPress={handleLeaveLobby}
-        disabled={isStartingGame}
-      >
-        <Text style={styles.btnText}>Cancel Room</Text>
-      </TouchableOpacity>
-    </ScrollView>
-  );
+        {/* Live Bowl Count Card */}
+        <View style={styles.bowlCountCard}>
+          <View style={styles.bowlCountHeader}>
+            <View style={styles.bowlCountInline}>
+              <Text style={styles.bowlCountNumber}>{totalLobbyWords}</Text>
+              <Text style={styles.bowlCountLabel}>
+                {totalLobbyWords === 1 ? 'Word in Bowl' : 'Words in Bowl'}
+              </Text>
+            </View>
+
+            {roomCode && !isOfflineRoom && (
+              <TouchableOpacity
+                style={styles.refreshBtn}
+                onPress={() => void refreshRoomStatus(roomCode, false)}
+                disabled={isRefreshingRoom}
+              >
+                {isRefreshingRoom ? (
+                  <ActivityIndicator size="small" color="#1d4ed8" />
+                ) : (
+                  <Text style={styles.refreshBtnText}>↻ Refresh</Text>
+                )}
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {roomCode && !isOfflineRoom && (
+            <Text style={styles.bowlBreakdownText}>
+              {remoteWordCount} remote ({remoteSubmissions}) • {hostWords.length} local •{' '}
+              {spectatorCount} watching •{' '}
+              {hostSocketStatus === 'connected' ? '● Live' : 'Syncing...'}
+            </Text>
+          )}
+        </View>
+
+        {hostAddedNotice && (
+          <View style={styles.successBanner}>
+            <Text style={styles.successBannerText}>{hostAddedNotice}</Text>
+          </View>
+        )}
+
+        <View style={styles.hostWordsSection}>
+          <TouchableOpacity
+            style={styles.btnOutline}
+            onPress={() => {
+              setHostAddedNotice(null);
+              setShowHostWordForm(true);
+            }}
+          >
+            <Text style={styles.btnOutlineText}>
+              {hostWords.length > 0
+                ? `+ Add More Words (${hostWords.length} on this phone)`
+                : '+ Add Words on This Phone'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.lobbyBottomActions}>
+          <TouchableOpacity
+            style={[styles.btnPrimary, styles.lobbyStartBtn, isStartingGame && { opacity: 0.7 }]}
+            onPress={() => void startGame()}
+            disabled={isStartingGame}
+          >
+            {isStartingGame ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={styles.btnText}>
+                {totalLobbyWords >= MIN_BATCH_WORDS
+                  ? `Start Game (${totalLobbyWords} Words)`
+                  : 'Start Game (Checks Latest Words)'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.btnSecondary, styles.lobbyCancelBtn]}
+            onPress={handleLeaveLobby}
+            disabled={isStartingGame}
+          >
+            <Text style={styles.btnSecondaryText}>Cancel Room</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    );
+  };
 
   const renderTurnStart = () => (
     <View style={styles.gameScreenWrap}>
@@ -1635,8 +1653,8 @@ export default function App() {
     <View style={styles.gameScreenWrap}>
       {renderGameTopBar(false)}
       <View style={styles.centerContainer}>
+        <Text style={styles.timerLabel}>TIME LEFT</Text>
         <Text style={[styles.timer, { color: timeLeft <= 10 ? '#dc2626' : '#1f2937' }]}>
-          Time Left:{'\n'}
           {timeLeft}
         </Text>
 
@@ -1649,10 +1667,10 @@ export default function App() {
         </View>
 
         <TouchableOpacity
-          style={[styles.btnPrimary, { backgroundColor: '#22c55e', height: 80 }]}
+          style={[styles.btnPrimary, { backgroundColor: '#22c55e', height: 68 }]}
           onPress={handleCorrect}
         >
-          <Text style={[styles.btnText, { fontSize: 24 }]}>Correct!</Text>
+          <Text style={[styles.btnText, { fontSize: 22 }]}>Correct!</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -1747,12 +1765,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingTop: 14,
+    paddingHorizontal: 14,
+    paddingTop: 10,
   },
   gameRoomBadge: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
     borderRadius: 20,
     backgroundColor: '#f1f5f9',
   },
@@ -1768,8 +1786,8 @@ const styles = StyleSheet.create({
     color: '#ffffff',
   },
   quitGameBtn: {
-    paddingVertical: 7,
-    paddingHorizontal: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     borderRadius: 20,
     backgroundColor: '#fef2f2',
     borderWidth: 1,
@@ -1793,55 +1811,64 @@ const styles = StyleSheet.create({
     backgroundColor: '#f0fdf4',
     borderWidth: 1.5,
     borderColor: '#86efac',
-    borderRadius: 18,
-    padding: 16,
+    borderRadius: 14,
+    padding: 12,
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 8,
   },
   resumeBadge: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     color: '#15803d',
     letterSpacing: 1,
-    marginBottom: 4,
+    marginBottom: 2,
   },
   resumeSummary: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#14532d',
     textAlign: 'center',
   },
   resumeMeta: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#166534',
-    marginTop: 2,
-    marginBottom: 12,
+    marginTop: 1,
+    marginBottom: 10,
     textAlign: 'center',
   },
-  resumeBtn: {
-    backgroundColor: '#16a34a',
-    paddingVertical: 13,
-    paddingHorizontal: 24,
-    borderRadius: 26,
+  resumeActionRow: {
+    flexDirection: 'row',
     width: '100%',
+    gap: 8,
+  },
+  resumeBtn: {
+    flex: 1,
+    backgroundColor: '#16a34a',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  resumeBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
   removeGameBtn: {
-    marginTop: 10,
     backgroundColor: '#fef2f2',
     borderWidth: 1,
     borderColor: '#fecaca',
-    paddingVertical: 11,
-    paddingHorizontal: 20,
-    borderRadius: 26,
-    width: '100%',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   removeGameBtnText: {
     color: '#dc2626',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -1918,55 +1945,62 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
+    padding: 14,
   },
   scrollCenterContainer: {
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 28,
-    paddingHorizontal: 20,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
   },
   fullWidthSection: {
     width: '100%',
     maxWidth: 420,
   },
   title: {
-    fontSize: 48,
+    fontSize: 36,
     fontWeight: 'bold',
-    marginBottom: 8,
+    marginBottom: 2,
     color: '#111827',
   },
   header: {
-    fontSize: 30,
+    fontSize: 26,
     fontWeight: 'bold',
-    marginBottom: 14,
+    marginBottom: 8,
+    textAlign: 'center',
+    color: '#111827',
+  },
+  lobbyHeader: {
+    fontSize: 22,
+    fontWeight: '800',
+    marginBottom: 8,
     textAlign: 'center',
     color: '#111827',
   },
   subHeader: {
-    fontSize: 24,
+    fontSize: 20,
     fontWeight: '600',
     color: '#2563eb',
-    marginBottom: 5,
+    marginBottom: 4,
   },
   subtitle: {
-    fontSize: 18,
+    fontSize: 15,
     color: '#6b7280',
-    marginBottom: 30,
+    marginBottom: 14,
   },
   text: {
-    fontSize: 16,
+    fontSize: 15,
     textAlign: 'center',
-    marginBottom: 20,
+    marginBottom: 12,
     paddingHorizontal: 10,
     color: '#374151',
   },
   helperNote: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#6b7280',
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 18,
   },
   // Home Join Card
   joinDividerRow: {
@@ -1974,7 +2008,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
     maxWidth: 340,
-    marginVertical: 22,
+    marginVertical: 12,
   },
   joinDividerLine: {
     flex: 1,
@@ -1983,7 +2017,7 @@ const styles = StyleSheet.create({
   },
   joinDividerLabel: {
     marginHorizontal: 10,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     color: '#9ca3af',
     letterSpacing: 0.8,
@@ -1992,22 +2026,22 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 340,
     backgroundColor: '#f9fafb',
-    borderRadius: 16,
-    padding: 16,
+    borderRadius: 14,
+    padding: 12,
     borderWidth: 1,
     borderColor: '#e5e7eb',
     alignItems: 'center',
     overflow: 'hidden',
   },
   joinCardLabel: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     color: '#374151',
-    marginBottom: 10,
+    marginBottom: 6,
   },
   joinInputFullWrap: {
     width: '100%',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   joinCodeInput: {
     width: '100%',
@@ -2016,10 +2050,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#d1d5db',
     borderRadius: 10,
-    paddingVertical: 12,
-    paddingLeft: 18,
-    paddingRight: 12,
-    fontSize: 24,
+    paddingVertical: 8,
+    paddingLeft: 16,
+    paddingRight: 10,
+    fontSize: 20,
     fontWeight: '700',
     letterSpacing: 6,
     textAlign: 'center',
@@ -2028,11 +2062,11 @@ const styles = StyleSheet.create({
   joinActionRow: {
     flexDirection: 'row',
     width: '100%',
-    gap: 10,
+    gap: 8,
   },
   joinActionBtn: {
     flex: 1,
-    paddingVertical: 13,
+    paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2048,19 +2082,19 @@ const styles = StyleSheet.create({
   },
   joinBtnText: {
     color: '#ffffff',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
   // Role Picker & Guest Switching
   rolePickBadge: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     color: '#1d4ed8',
     backgroundColor: '#dbeafe',
-    paddingVertical: 4,
+    paddingVertical: 3,
     paddingHorizontal: 10,
     borderRadius: 12,
-    marginBottom: 10,
+    marginBottom: 6,
     overflow: 'hidden',
     letterSpacing: 1,
   },
@@ -2068,8 +2102,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#6b7280',
     textAlign: 'center',
-    marginTop: 4,
-    paddingHorizontal: 6,
+    marginTop: 3,
+    paddingHorizontal: 4,
   },
   switchSpectateBanner: {
     width: '100%',
@@ -2077,70 +2111,80 @@ const styles = StyleSheet.create({
     borderColor: '#c7d2fe',
     borderWidth: 1,
     borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 14,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    marginBottom: 8,
     alignItems: 'center',
   },
   switchSpectateBannerText: {
     color: '#4338ca',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
   },
   btnSpectate: {
     backgroundColor: '#4f46e5',
-    paddingVertical: 15,
-    paddingHorizontal: 24,
-    borderRadius: 30,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
   exitDoneBtn: {
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 12,
   },
-  // QR Lobby Card
+  // QR Lobby Card (Compact Horizontal Layout)
   qrLobbyCard: {
     width: '100%',
     maxWidth: 380,
     backgroundColor: '#f8fafc',
-    borderRadius: 18,
-    padding: 18,
+    borderRadius: 14,
+    padding: 12,
     borderWidth: 1,
     borderColor: '#e2e8f0',
+    marginBottom: 8,
+  },
+  qrLobbyRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 14,
+    gap: 12,
+  },
+  qrLobbyInfo: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
   },
   roomCodeLabel: {
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: '700',
     color: '#64748b',
     letterSpacing: 1,
   },
   roomCodeDigits: {
-    fontSize: 38,
+    fontSize: 28,
     fontWeight: '800',
     color: '#0f172a',
-    letterSpacing: 4,
+    letterSpacing: 2,
     marginTop: 2,
   },
   scanHint: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#475569',
     textAlign: 'center',
     marginTop: 4,
-    marginBottom: 10,
+    marginBottom: 8,
+    lineHeight: 16,
   },
   copyLinkBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 16,
     backgroundColor: '#e0f2fe',
   },
   copyLinkText: {
     color: '#0369a1',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
   offlineBanner: {
@@ -2150,18 +2194,18 @@ const styles = StyleSheet.create({
     borderColor: '#fde68a',
     borderWidth: 1,
     borderRadius: 12,
-    padding: 14,
-    marginBottom: 14,
+    padding: 10,
+    marginBottom: 8,
     alignItems: 'center',
   },
   offlineBannerTitle: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#92400e',
-    marginBottom: 4,
+    marginBottom: 2,
   },
   offlineBannerSub: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#92400e',
     textAlign: 'center',
   },
@@ -2170,24 +2214,28 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 380,
     backgroundColor: '#eff6ff',
-    borderRadius: 14,
-    padding: 16,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderWidth: 1,
     borderColor: '#bfdbfe',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   bowlCountHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  bowlCountTextWrap: {
+  bowlCountInline: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
     minWidth: 0,
-    marginRight: 12,
+    marginRight: 8,
   },
   bowlCountNumber: {
-    fontSize: 32,
+    fontSize: 26,
     fontWeight: '800',
     color: '#1e3a8a',
   },
@@ -2198,23 +2246,23 @@ const styles = StyleSheet.create({
   },
   refreshBtn: {
     backgroundColor: '#dbeafe',
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    minWidth: 96,
+    paddingVertical: 6,
+    paddingHorizontal: 11,
+    borderRadius: 8,
+    minWidth: 84,
     alignItems: 'center',
     justifyContent: 'center',
   },
   refreshBtnText: {
     color: '#1d4ed8',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   bowlBreakdownText: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#3b82f6',
-    marginTop: 8,
-    lineHeight: 18,
+    marginTop: 4,
+    lineHeight: 15,
   },
   successBanner: {
     width: '100%',
@@ -2223,14 +2271,14 @@ const styles = StyleSheet.create({
     borderColor: '#86efac',
     borderWidth: 1,
     borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    marginBottom: 12,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    marginBottom: 8,
     alignItems: 'center',
   },
   successBannerText: {
     color: '#166534',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -2238,15 +2286,24 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 380,
     alignItems: 'center',
+    marginBottom: 8,
   },
-  hostFormCard: {
+  lobbyBottomActions: {
     width: '100%',
-    backgroundColor: '#f9fafb',
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    marginTop: 10,
+    maxWidth: 380,
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  lobbyStartBtn: {
+    backgroundColor: '#22c55e',
+    maxWidth: 380,
+    marginVertical: 4,
+  },
+  lobbyCancelBtn: {
+    backgroundColor: '#ef4444',
+    maxWidth: 380,
+    marginVertical: 4,
+    paddingVertical: 10,
   },
   // Guest Top Row
   roomTopRow: {
@@ -2255,42 +2312,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 8,
+  },
+  roomTopTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#111827',
   },
   roomPill: {
     backgroundColor: '#eff6ff',
     borderColor: '#bfdbfe',
     borderWidth: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 20,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 16,
   },
   roomPillText: {
     color: '#1d4ed8',
     fontWeight: '700',
-    fontSize: 13,
-    letterSpacing: 0.8,
+    fontSize: 12,
+    letterSpacing: 0.6,
   },
   exitLinkBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
   },
   exitLinkText: {
     color: '#6b7280',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
   statusBox: {
-    padding: 30,
+    padding: 24,
     alignItems: 'center',
   },
   // Shared Buttons
   btnPrimary: {
     backgroundColor: '#3b82f6',
-    paddingVertical: 15,
-    paddingHorizontal: 28,
-    borderRadius: 30,
-    marginVertical: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 22,
+    borderRadius: 26,
+    marginVertical: 5,
     width: '100%',
     maxWidth: 340,
     alignItems: 'center',
@@ -2298,10 +2360,10 @@ const styles = StyleSheet.create({
   },
   btnSecondary: {
     backgroundColor: '#6b7280',
-    paddingVertical: 12,
-    paddingHorizontal: 28,
-    borderRadius: 30,
-    marginVertical: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 22,
+    borderRadius: 26,
+    marginVertical: 5,
     width: '100%',
     maxWidth: 340,
     alignItems: 'center',
@@ -2311,8 +2373,8 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#3b82f6',
     backgroundColor: '#ffffff',
-    paddingVertical: 11,
-    paddingHorizontal: 20,
+    paddingVertical: 9,
+    paddingHorizontal: 16,
     borderRadius: 12,
     width: '100%',
     alignItems: 'center',
@@ -2320,72 +2382,79 @@ const styles = StyleSheet.create({
   },
   btnOutlineText: {
     color: '#2563eb',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
   btnText: {
     color: 'white',
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: 'bold',
     textAlign: 'center',
   },
-  divider: {
-    height: 1,
-    backgroundColor: '#e5e7eb',
-    width: '100%',
-    maxWidth: 380,
-    marginVertical: 16,
+  btnSecondaryText: {
+    color: 'white',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   // Gameplay Cards & Text
   card: {
     backgroundColor: '#f3f4f6',
-    padding: 24,
-    borderRadius: 20,
+    padding: 16,
+    borderRadius: 16,
     alignItems: 'center',
-    marginVertical: 16,
+    marginVertical: 10,
     width: '100%',
     maxWidth: 380,
   },
   cardTitle: {
-    fontSize: 24,
+    fontSize: 21,
     fontWeight: 'bold',
-    marginBottom: 8,
+    marginBottom: 6,
     color: '#111827',
     textAlign: 'center',
   },
   cardSub: {
-    fontSize: 16,
+    fontSize: 14,
     color: '#4b5563',
     textAlign: 'center',
-    lineHeight: 22,
+    lineHeight: 20,
   },
   wordCard: {
     backgroundColor: '#fef3c7',
     borderWidth: 2,
     borderColor: '#f59e0b',
-    padding: 40,
-    borderRadius: 20,
-    marginVertical: 30,
-    width: '90%',
+    paddingVertical: 26,
+    paddingHorizontal: 20,
+    borderRadius: 18,
+    marginVertical: 16,
+    width: '92%',
     maxWidth: 400,
     alignItems: 'center',
   },
   wordText: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: 'bold',
     textAlign: 'center',
     color: '#1f2937',
+  },
+  timerLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    color: '#6b7280',
   },
   timer: {
     textAlign: 'center',
     fontSize: 48,
     fontWeight: '900',
+    lineHeight: 54,
   },
   words: {
-    marginTop: 20,
+    marginTop: 8,
     textAlign: 'center',
-    fontSize: 20,
-    fontWeight: 'bold',
+    fontSize: 16,
+    fontWeight: '700',
   },
   scoreBoard: {
     flexDirection: 'row',

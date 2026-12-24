@@ -52,15 +52,17 @@ export default function AboutScreen() {
         <View style={styles.card}>
           <Text style={styles.label}>Support the App</Text>
           <Text style={styles.description}>
-            If you enjoy playing Big Bowl, consider buying me a coffee to keep the updates coming!
+            Enjoying Big Bowl? Buy me a coffee to keep the updates coming!
           </Text>
 
-          <TouchableOpacity style={styles.donateButton} onPress={openPayPalLink}>
-            <Text style={styles.donateText}>Paypal</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.donateButton} onPress={openVenmoLink}>
-            <Text style={styles.donateText}>Venmo</Text>
-          </TouchableOpacity>
+          <View style={styles.donateRow}>
+            <TouchableOpacity style={styles.donateButton} onPress={openPayPalLink}>
+              <Text style={styles.donateText}>PayPal</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.donateButton} onPress={openVenmoLink}>
+              <Text style={styles.donateText}>Venmo</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
     </ScrollView>
@@ -71,83 +73,84 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     backgroundColor: '#f3f4f6',
-    padding: 20,
+    padding: 14,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   headerSection: {
     alignItems: 'center',
-    marginBottom: 30,
+    marginBottom: 12,
   },
   title: {
-    fontSize: 32,
+    fontSize: 26,
     fontWeight: 'bold',
     color: '#333',
-    marginTop: 10,
   },
   version: {
-    fontSize: 16,
+    fontSize: 13,
     color: '#888',
-    marginTop: 5,
+    marginTop: 2,
   },
   card: {
     backgroundColor: 'white',
     width: '100%',
     maxWidth: 520,
-    padding: 16,
-    borderRadius: 15,
-    marginBottom: 12,
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 4,
     alignItems: 'center',
   },
   label: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: 'bold',
     color: '#3b82f6',
     textTransform: 'uppercase',
-    marginBottom: 10,
+    marginBottom: 6,
     letterSpacing: 1,
   },
   developerName: {
-    fontSize: 24,
+    fontSize: 20,
     fontWeight: 'bold',
     color: '#333',
-    marginBottom: 10,
+    marginBottom: 8,
   },
   description: {
-    fontSize: 16,
+    fontSize: 14,
     color: '#555',
     textAlign: 'center',
-    lineHeight: 24,
-    marginBottom: 12,
+    lineHeight: 19,
+    marginBottom: 8,
+  },
+  donateRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
   },
   donateButton: {
+    flex: 1,
     backgroundColor: '#ff5555',
-    paddingVertical: 15,
-    paddingHorizontal: 30,
-    borderRadius: 30,
-    flexDirection: 'row',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 24,
     alignItems: 'center',
-    width: '100%',
     justifyContent: 'center',
-    marginVertical: 6,
   },
   profileButton: {
     backgroundColor: '#179ee7ff',
-    paddingVertical: 15,
-    paddingHorizontal: 30,
-    borderRadius: 30,
-    flexDirection: 'row',
+    paddingVertical: 10,
+    paddingHorizontal: 22,
+    borderRadius: 24,
     alignItems: 'center',
     width: '100%',
     justifyContent: 'center',
-    marginVertical: 6,
   },
   donateText: {
     color: 'white',
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: 'bold',
   },
 });
