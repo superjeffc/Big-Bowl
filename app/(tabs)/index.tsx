@@ -24,7 +24,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -147,6 +149,7 @@ export default function App() {
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [pausedScreen, setPausedScreen] = useState<ResumableGameScreen | null>(null);
   const [pausedTimeLeft, setPausedTimeLeft] = useState<number | null>(null);
+  const [showRemoveGameConfirm, setShowRemoveGameConfirm] = useState(false);
 
   // --- GUEST & SPECTATOR FLOW STATE ---
   const [guestRoomCode, setGuestRoomCode] = useState<string | null>(null);
@@ -712,9 +715,12 @@ export default function App() {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    hostSocketRef.current?.close();
+    hostSocketRef.current = null;
     closeRemoteRoom(roomCode, hostToken);
     clearHostSession();
     lastBroadcastKeyRef.current = '';
+    setShowRemoveGameConfirm(false);
     setRoomCode(null);
     setHostToken(null);
     setRoomCreatedAt(null);
@@ -745,6 +751,7 @@ export default function App() {
     closeRemoteRoom(roomCode, hostToken);
     clearHostSession();
     lastBroadcastKeyRef.current = '';
+    setShowRemoveGameConfirm(false);
     setPausedScreen(null);
     setPausedTimeLeft(null);
     setIsCreatingRoom(true);
@@ -954,6 +961,7 @@ export default function App() {
     const target = pausedScreen;
     const savedSecs = pausedTimeLeft;
 
+    setShowRemoveGameConfirm(false);
     setPausedScreen(null);
     setPausedTimeLeft(null);
 
@@ -968,6 +976,16 @@ export default function App() {
       setIsTimerRunning(false);
       setScreen(target);
     }
+  };
+
+  const handleRemovePausedGamePress = () => {
+    if (!pausedScreen) return;
+    setShowRemoveGameConfirm(true);
+  };
+
+  const confirmRemovePausedGame = () => {
+    setShowRemoveGameConfirm(false);
+    resetGame();
   };
 
   const startTurn = () => {
@@ -1308,89 +1326,148 @@ export default function App() {
     const hasResumableGame = pausedScreen !== null && words.length >= MIN_BATCH_WORDS;
 
     return (
-      <ScrollView
-        contentContainerStyle={styles.scrollCenterContainer}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Big Bowl</Text>
-        <Text style={styles.subtitle}>A word party game</Text>
-
-        {hasResumableGame && (
-          <View style={styles.resumeCard}>
-            <Text style={styles.resumeBadge}>GAME IN PROGRESS</Text>
-            <Text style={styles.resumeSummary}>
-              Round {roundIndex + 1}: {ROUNDS[roundIndex]?.name ?? ''} • Team 1: {team1Score} – Team
-              2: {team2Score}
-            </Text>
-            <Text style={styles.resumeMeta}>
-              {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} left
-              {pausedScreen === 'GAMEPLAY' && pausedTimeLeft ? ` • ${pausedTimeLeft}s left` : ''}
-            </Text>
-            <TouchableOpacity style={styles.resumeBtn} onPress={handleResumeGame}>
-              <Text style={styles.btnText}>Resume Game</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <TouchableOpacity
-          style={styles.btnPrimary}
-          onPress={handleNewGamePress}
-          disabled={isCreatingRoom}
+      <>
+        <ScrollView
+          contentContainerStyle={styles.scrollCenterContainer}
+          keyboardShouldPersistTaps="handled"
         >
-          {isCreatingRoom ? (
-            <ActivityIndicator color="#ffffff" />
-          ) : (
-            <Text style={styles.btnText}>New Game (Host Room)</Text>
+          <Text style={styles.title}>Big Bowl</Text>
+          <Text style={styles.subtitle}>A word party game</Text>
+
+          {hasResumableGame && (
+            <View style={styles.resumeCard}>
+              <Text style={styles.resumeBadge}>GAME IN PROGRESS</Text>
+              <Text style={styles.resumeSummary}>
+                Round {roundIndex + 1}: {ROUNDS[roundIndex]?.name ?? ''} • Team 1: {team1Score} –
+                Team 2: {team2Score}
+              </Text>
+              <Text style={styles.resumeMeta}>
+                {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} left
+                {pausedScreen === 'GAMEPLAY' && pausedTimeLeft ? ` • ${pausedTimeLeft}s left` : ''}
+              </Text>
+              <TouchableOpacity style={styles.resumeBtn} onPress={handleResumeGame}>
+                <Text style={styles.btnText}>Resume Game</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.removeGameBtn}
+                onPress={handleRemovePausedGamePress}
+                accessibilityRole="button"
+                accessibilityLabel="Remove game in progress"
+              >
+                <Text style={styles.removeGameBtnText}>Remove Game</Text>
+              </TouchableOpacity>
+            </View>
           )}
-        </TouchableOpacity>
 
-        <View style={styles.joinDividerRow}>
-          <View style={styles.joinDividerLine} />
-          <Text style={styles.joinDividerLabel}>OR JOIN AN EXISTING ROOM</Text>
-          <View style={styles.joinDividerLine} />
-        </View>
+          <TouchableOpacity
+            style={styles.btnPrimary}
+            onPress={handleNewGamePress}
+            disabled={isCreatingRoom}
+          >
+            {isCreatingRoom ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={styles.btnText}>New Game (Host Room)</Text>
+            )}
+          </TouchableOpacity>
 
-        <View style={styles.joinCard}>
-          <Text style={styles.joinCardLabel}>Enter 4-Digit Room Code</Text>
-          <View style={styles.joinInputFullWrap}>
-            <TextInput
-              style={styles.joinCodeInput}
-              placeholder="4829"
-              placeholderTextColor="#9ca3af"
-              keyboardType="number-pad"
-              inputMode="numeric"
-              maxLength={4}
-              value={joinCodeInput}
-              onChangeText={(txt) => setJoinCodeInput(txt.replace(/\D/g, '').slice(0, 4))}
-              onSubmitEditing={() => {
-                if (canJoin) void enterGuestRoom(cleanJoinCode, 'FORM');
-              }}
-            />
+          <View style={styles.joinDividerRow}>
+            <View style={styles.joinDividerLine} />
+            <Text style={styles.joinDividerLabel}>OR JOIN AN EXISTING ROOM</Text>
+            <View style={styles.joinDividerLine} />
           </View>
 
-          <View style={styles.joinActionRow}>
-            <TouchableOpacity
-              style={[styles.joinActionBtn, styles.joinWordsBtn, !canJoin && styles.joinBtnDisabled]}
-              disabled={!canJoin}
-              onPress={() => void enterGuestRoom(cleanJoinCode, 'FORM')}
-            >
-              <Text style={styles.joinBtnText}>Add Words</Text>
-            </TouchableOpacity>
+          <View style={styles.joinCard}>
+            <Text style={styles.joinCardLabel}>Enter 4-Digit Room Code</Text>
+            <View style={styles.joinInputFullWrap}>
+              <TextInput
+                style={styles.joinCodeInput}
+                placeholder="4829"
+                placeholderTextColor="#9ca3af"
+                keyboardType="number-pad"
+                inputMode="numeric"
+                maxLength={4}
+                value={joinCodeInput}
+                onChangeText={(txt) => setJoinCodeInput(txt.replace(/\D/g, '').slice(0, 4))}
+                onSubmitEditing={() => {
+                  if (canJoin) void enterGuestRoom(cleanJoinCode, 'FORM');
+                }}
+              />
+            </View>
 
-            <TouchableOpacity
-              style={[
-                styles.joinActionBtn,
-                styles.joinSpectateBtn,
-                !canJoin && styles.joinBtnDisabled,
-              ]}
-              disabled={!canJoin}
-              onPress={() => void enterGuestRoom(cleanJoinCode, 'SPECTATE')}
-            >
-              <Text style={styles.joinBtnText}>Spectate</Text>
-            </TouchableOpacity>
+            <View style={styles.joinActionRow}>
+              <TouchableOpacity
+                style={[
+                  styles.joinActionBtn,
+                  styles.joinWordsBtn,
+                  !canJoin && styles.joinBtnDisabled,
+                ]}
+                disabled={!canJoin}
+                onPress={() => void enterGuestRoom(cleanJoinCode, 'FORM')}
+              >
+                <Text style={styles.joinBtnText}>Add Words</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.joinActionBtn,
+                  styles.joinSpectateBtn,
+                  !canJoin && styles.joinBtnDisabled,
+                ]}
+                disabled={!canJoin}
+                onPress={() => void enterGuestRoom(cleanJoinCode, 'SPECTATE')}
+              >
+                <Text style={styles.joinBtnText}>Spectate</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+
+        {showRemoveGameConfirm && hasResumableGame && (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setShowRemoveGameConfirm(false)}
+          >
+            <View style={styles.modalOverlay}>
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => setShowRemoveGameConfirm(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel removing game"
+              />
+              <View style={styles.modalCard} accessibilityRole="alert" accessibilityViewIsModal>
+                <Text style={styles.modalTitle}>Remove Game in Progress?</Text>
+                <Text style={styles.modalMessage}>
+                  This will permanently delete your paused game in Round {roundIndex + 1}
+                  {ROUNDS[roundIndex]?.name ? ` (${ROUNDS[roundIndex].name})` : ''} — Team 1:{' '}
+                  {team1Score}, Team 2: {team2Score}.
+                  {roomCode && !isOfflineRoom
+                    ? ` Room ${roomCode} will also be closed and any spectators will be disconnected.`
+                    : ''}
+                </Text>
+                <View style={styles.modalActions}>
+                  <TouchableOpacity
+                    style={styles.modalCancelBtn}
+                    onPress={() => setShowRemoveGameConfirm(false)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.modalCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.modalDeleteBtn}
+                    onPress={confirmRemovePausedGame}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.modalDeleteText}>Remove Game</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          </Modal>
+        )}
+      </>
     );
   };
 
@@ -1749,6 +1826,93 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  removeGameBtn: {
+    marginTop: 10,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    paddingVertical: 11,
+    paddingHorizontal: 20,
+    borderRadius: 26,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeGameBtnText: {
+    color: '#dc2626',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 22,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#111827',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  modalMessage: {
+    fontSize: 15,
+    color: '#4b5563',
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 20,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: '#f3f4f6',
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: {
+    color: '#374151',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  modalDeleteBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: '#dc2626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalDeleteText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
   },
   centerContainer: {
     flex: 1,
