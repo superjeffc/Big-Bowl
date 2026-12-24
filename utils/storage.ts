@@ -42,10 +42,24 @@ export interface GuestDraftState {
   updatedAt: number;
 }
 
+export interface AudioPrefs {
+  sfxEnabled: boolean;
+  hapticsEnabled: boolean;
+  spectatorSfxEnabled: boolean;
+}
+
+export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
+  sfxEnabled: true,
+  hapticsEnabled: true,
+  spectatorSfxEnabled: false,
+};
+
 const HOST_SESSION_KEY = 'bigbowl_host_session_v1';
 const GUEST_DRAFT_PREFIX = 'bigbowl_guest_draft_v1_';
+const AUDIO_PREFS_KEY = 'bigbowl_audio_prefs_v1';
 
 const memoryStore = new Map<string, string>();
+const audioPrefsListeners = new Set<(prefs: AudioPrefs) => void>();
 
 function getRawItem(key: string): string | null {
   try {
@@ -179,4 +193,58 @@ export function loadGuestDraft(roomCode: string): GuestDraftState | null {
 
 export function clearGuestDraft(roomCode: string): void {
   removeRawItem(`${GUEST_DRAFT_PREFIX}${roomCode}`);
+}
+
+export function loadAudioPrefs(): AudioPrefs {
+  const raw = getRawItem(AUDIO_PREFS_KEY);
+  if (!raw) return { ...DEFAULT_AUDIO_PREFS };
+  try {
+    const parsed = JSON.parse(raw) as Partial<AudioPrefs>;
+    if (!parsed || typeof parsed !== 'object') {
+      return { ...DEFAULT_AUDIO_PREFS };
+    }
+    return {
+      sfxEnabled:
+        typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : DEFAULT_AUDIO_PREFS.sfxEnabled,
+      hapticsEnabled:
+        typeof parsed.hapticsEnabled === 'boolean'
+          ? parsed.hapticsEnabled
+          : DEFAULT_AUDIO_PREFS.hapticsEnabled,
+      spectatorSfxEnabled:
+        typeof parsed.spectatorSfxEnabled === 'boolean'
+          ? parsed.spectatorSfxEnabled
+          : DEFAULT_AUDIO_PREFS.spectatorSfxEnabled,
+    };
+  } catch {
+    return { ...DEFAULT_AUDIO_PREFS };
+  }
+}
+
+export function saveAudioPrefs(prefs: Partial<AudioPrefs>): AudioPrefs {
+  const current = loadAudioPrefs();
+  const next: AudioPrefs = {
+    sfxEnabled: typeof prefs.sfxEnabled === 'boolean' ? prefs.sfxEnabled : current.sfxEnabled,
+    hapticsEnabled:
+      typeof prefs.hapticsEnabled === 'boolean' ? prefs.hapticsEnabled : current.hapticsEnabled,
+    spectatorSfxEnabled:
+      typeof prefs.spectatorSfxEnabled === 'boolean'
+        ? prefs.spectatorSfxEnabled
+        : current.spectatorSfxEnabled,
+  };
+  setRawItem(AUDIO_PREFS_KEY, JSON.stringify(next));
+  for (const listener of audioPrefsListeners) {
+    try {
+      listener(next);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+  return next;
+}
+
+export function subscribeAudioPrefs(listener: (prefs: AudioPrefs) => void): () => void {
+  audioPrefsListeners.add(listener);
+  return () => {
+    audioPrefsListeners.delete(listener);
+  };
 }

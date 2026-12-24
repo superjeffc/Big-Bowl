@@ -2,22 +2,41 @@ import { QRCodeMatrix } from '@/components/qr-code';
 import { SpectatorView } from '@/components/spectator-view';
 import { MIN_BATCH_WORDS, WordBatchForm } from '@/components/word-batch-form';
 import {
+  hapticCelebration,
+  hapticCorrect,
+  hapticCountdownTick,
+  hapticPass,
+  hapticTap,
+  hapticTimesUp,
+  setHapticsEnabled,
+} from '@/utils/haptics';
+import {
   createRoomSocket,
   RoomSocketHandle,
   SocketConnectionStatus,
 } from '@/utils/room-socket';
 import {
+  playCountdownTick,
+  playSound,
+  playToggleConfirm,
+  setSfxEnabled,
+  unlockAudio,
+} from '@/utils/sound';
+import {
   clearGuestDraft,
   clearHostSession,
   generateSubmissionId,
   HostScreen,
+  loadAudioPrefs,
   loadGuestDraft,
   loadHostSession,
   ResumableGameScreen,
   saveGuestDraft,
   saveHostSession,
+  subscribeAudioPrefs,
 } from '@/utils/storage';
 import { GamePhase, HostStateUpdate, PublicGameSnapshot, ROUNDS } from '@/utils/types';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,7 +51,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  Vibration,
   View,
 } from 'react-native';
 
@@ -168,10 +186,43 @@ export default function App() {
   const [spectatorSnapshot, setSpectatorSnapshot] = useState<PublicGameSnapshot | null>(null);
   const [spectatorStatus, setSpectatorStatus] = useState<SocketConnectionStatus>('connecting');
 
+  // Audio & haptics preferences (persisted in utils/storage.ts)
+  const [sfxEnabled, setSfxEnabledState] = useState<boolean>(() => loadAudioPrefs().sfxEnabled);
+  const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(
+    () => loadAudioPrefs().hapticsEnabled
+  );
+
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastTickSecondRef = useRef<number | null>(null);
   const hostSocketRef = useRef<RoomSocketHandle | null>(null);
   const lastBroadcastKeyRef = useRef<string>('');
   const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    return subscribeAudioPrefs((prefs) => {
+      setSfxEnabledState(prefs.sfxEnabled);
+      setHapticsEnabledState(prefs.hapticsEnabled);
+    });
+  }, []);
+
+  const handleToggleSfx = useCallback(() => {
+    const next = !sfxEnabled;
+    setSfxEnabledState(next);
+    setSfxEnabled(next);
+    if (next) {
+      playToggleConfirm('host');
+    }
+    hapticTap();
+  }, [sfxEnabled]);
+
+  const handleToggleHaptics = useCallback(() => {
+    const next = !hapticsEnabled;
+    setHapticsEnabledState(next);
+    setHapticsEnabled(next);
+    if (next) {
+      hapticTap();
+    }
+  }, [hapticsEnabled]);
 
   const totalLobbyWords = remoteWordCount + hostWords.length;
 
@@ -300,12 +351,16 @@ export default function App() {
 
   const switchGuestToSpectate = useCallback(() => {
     if (!guestRoomCode) return;
+    unlockAudio();
+    hapticTap();
     setWebUrlParams(guestRoomCode, 'spectate');
     setGuestStage('SPECTATE');
   }, [guestRoomCode]);
 
   const switchGuestToForm = useCallback(() => {
     if (!guestRoomCode) return;
+    unlockAudio();
+    hapticTap();
     setWebUrlParams(guestRoomCode, null);
     setGuestStage('FORM');
   }, [guestRoomCode]);
@@ -415,11 +470,13 @@ export default function App() {
             : (savedHost.pausedTimeLeft ?? 0);
           if (remaining > 0) {
             const resumedEndsAt = savedHost.turnEndsAt ?? Date.now() + remaining * 1000;
+            lastTickSecondRef.current = remaining;
             setTurnEndsAt(resumedEndsAt);
             setTimeLeft(remaining);
             setIsTimerRunning(true);
             setScreen('GAMEPLAY');
           } else {
+            lastTickSecondRef.current = 0;
             setTurnEndsAt(null);
             setTimeLeft(0);
             setIsTimerRunning(false);
@@ -672,6 +729,21 @@ export default function App() {
       const remaining = Math.max(0, Math.ceil((turnEndsAt - Date.now()) / 1000));
       setTimeLeft(remaining);
 
+      const prevSecond = lastTickSecondRef.current;
+      if (prevSecond === null || remaining < prevSecond) {
+        lastTickSecondRef.current = remaining;
+        if (remaining === 10) {
+          playSound('warning10s');
+          hapticCountdownTick();
+        } else if (remaining >= 1 && remaining <= 5) {
+          playCountdownTick(remaining);
+          hapticCountdownTick();
+        } else if (remaining === 0) {
+          playSound('timesUp');
+          hapticTimesUp();
+        }
+      }
+
       if (remaining <= 0) {
         if (timerRef.current) {
           clearInterval(timerRef.current);
@@ -679,11 +751,6 @@ export default function App() {
         }
         setIsTimerRunning(false);
         setTurnEndsAt(null);
-        try {
-          Vibration.vibrate([0, 500, 200, 500]);
-        } catch {
-          // Vibration unsupported on some desktop browsers
-        }
         setScreen('TIMES_UP');
       }
     };
@@ -715,6 +782,7 @@ export default function App() {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    lastTickSecondRef.current = null;
     hostSocketRef.current?.close();
     hostSocketRef.current = null;
     closeRemoteRoom(roomCode, hostToken);
@@ -806,6 +874,9 @@ export default function App() {
   };
 
   const handleHostAddBatch = (validWords: string[]) => {
+    unlockAudio();
+    playSound('wordsAdded');
+    hapticCorrect();
     setHostWords((prev) => [...prev, ...validWords]);
     setHostBatchInputs([...EMPTY_FIVE_INPUTS]);
     setShowHostWordForm(false);
@@ -813,6 +884,8 @@ export default function App() {
   };
 
   const startGame = async () => {
+    unlockAudio();
+    hapticTap();
     setIsStartingGame(true);
     try {
       let fetchedRemoteWords: string[] = [];
@@ -878,6 +951,8 @@ export default function App() {
   };
 
   const handleNewGamePress = () => {
+    unlockAudio();
+    hapticTap();
     if (pausedScreen !== null && words.length >= MIN_BATCH_WORDS) {
       const msg = `Start a new game? Your paused game in Round ${roundIndex + 1} will be replaced.`;
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -901,6 +976,7 @@ export default function App() {
   };
 
   const handleQuitGame = () => {
+    hapticTap();
     const activeGameScreen: ResumableGameScreen =
       screen === 'GAMEPLAY' || screen === 'TIMES_UP' || screen === 'ROUND_OVER'
         ? screen
@@ -932,6 +1008,11 @@ export default function App() {
 
     const cancelQuit = () => {
       if (activeGameScreen === 'GAMEPLAY' && frozenSeconds !== null) {
+        unlockAudio();
+        lastTickSecondRef.current = Math.min(
+          lastTickSecondRef.current ?? frozenSeconds,
+          frozenSeconds
+        );
         setPausedTimeLeft(null);
         setTurnEndsAt(Date.now() + frozenSeconds * 1000);
         setTimeLeft(frozenSeconds);
@@ -958,6 +1039,8 @@ export default function App() {
 
   const handleResumeGame = () => {
     if (!pausedScreen) return;
+    unlockAudio();
+    hapticTap();
     const target = pausedScreen;
     const savedSecs = pausedTimeLeft;
 
@@ -967,6 +1050,7 @@ export default function App() {
 
     if (target === 'GAMEPLAY') {
       const secs = savedSecs && savedSecs > 0 ? savedSecs : TIME_LIMIT;
+      lastTickSecondRef.current = Math.min(lastTickSecondRef.current ?? secs, secs);
       setTimeLeft(secs);
       setTurnEndsAt(Date.now() + secs * 1000);
       setIsTimerRunning(true);
@@ -989,6 +1073,11 @@ export default function App() {
   };
 
   const startTurn = () => {
+    unlockAudio();
+    lastTickSecondRef.current = TIME_LIMIT;
+    playSound('turnStart');
+    hapticTap();
+
     if (activeWords.length > 0) {
       setCurrentWord(activeWords[0]);
     }
@@ -1000,6 +1089,7 @@ export default function App() {
   };
 
   const handleCorrect = () => {
+    unlockAudio();
     if (currentTeam === 1) setTeam1Score((s) => s + 1);
     else setTeam2Score((s) => s + 1);
 
@@ -1011,21 +1101,30 @@ export default function App() {
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      lastTickSecondRef.current = null;
       setIsTimerRunning(false);
       setTurnEndsAt(null);
+      playSound('roundOver');
+      hapticCelebration();
       setScreen('ROUND_OVER');
     } else {
+      playSound('correct');
+      hapticCorrect();
       setCurrentWord(newActiveWords[0]);
     }
   };
 
   const handleSkipOrTimeUp = () => {
+    unlockAudio();
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    lastTickSecondRef.current = null;
     setIsTimerRunning(false);
     setTurnEndsAt(null);
+    playSound('pass');
+    hapticPass();
 
     const shuffledRemaining = shuffle(activeWords);
     setActiveWords(shuffledRemaining);
@@ -1034,10 +1133,14 @@ export default function App() {
   };
 
   const nextRound = () => {
+    unlockAudio();
     const nextRoundIdx = roundIndex + 1;
     if (nextRoundIdx >= ROUNDS.length) {
+      playSound('gameOver');
+      hapticCelebration();
       setScreen('GAME_OVER');
     } else {
+      hapticTap();
       setRoundIndex(nextRoundIdx);
       setActiveWords(shuffle(words));
       setCurrentTeam(currentTeam === 1 ? 2 : 1);
@@ -1071,6 +1174,7 @@ export default function App() {
   // --- GUEST WORD SUBMIT ACTION ---
   const handleGuestSubmit = async (validWords: string[]) => {
     if (!guestRoomCode) return;
+    unlockAudio();
     setIsGuestSubmitting(true);
 
     try {
@@ -1127,6 +1231,8 @@ export default function App() {
         updatedAt: Date.now(),
       });
 
+      playSound('wordsAdded');
+      hapticCorrect();
       setGuestStage('DONE');
     } catch {
       showAlert('Network Error', 'Could not reach the server. Your words are still saved here—try again!');
@@ -1306,16 +1412,42 @@ export default function App() {
       ) : (
         <View />
       )}
-      <TouchableOpacity
-        style={[styles.quitGameBtn, onColoredBackground && styles.quitGameBtnOnColor]}
-        onPress={handleQuitGame}
-      >
-        <Text
-          style={[styles.quitGameBtnText, onColoredBackground && styles.quitGameBtnTextOnColor]}
+      <View style={styles.gameTopBarRight}>
+        <TouchableOpacity
+          style={[
+            styles.gameAudioBtn,
+            !sfxEnabled && styles.gameAudioBtnMuted,
+            onColoredBackground && styles.gameAudioBtnOnColor,
+          ]}
+          onPress={handleToggleSfx}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: sfxEnabled }}
+          accessibilityLabel={sfxEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         >
-          ✕ Quit Game
-        </Text>
-      </TouchableOpacity>
+          <MaterialIcons
+            name={sfxEnabled ? 'volume-up' : 'volume-off'}
+            size={16}
+            color={
+              onColoredBackground
+                ? '#ffffff'
+                : sfxEnabled
+                  ? '#1d4ed8'
+                  : '#64748b'
+            }
+          />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.quitGameBtn, onColoredBackground && styles.quitGameBtnOnColor]}
+          onPress={handleQuitGame}
+        >
+          <Text
+            style={[styles.quitGameBtnText, onColoredBackground && styles.quitGameBtnTextOnColor]}
+          >
+            ✕ Quit Game
+          </Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 
@@ -1404,7 +1536,11 @@ export default function App() {
                   !canJoin && styles.joinBtnDisabled,
                 ]}
                 disabled={!canJoin}
-                onPress={() => void enterGuestRoom(cleanJoinCode, 'FORM')}
+                onPress={() => {
+                  unlockAudio();
+                  hapticTap();
+                  void enterGuestRoom(cleanJoinCode, 'FORM');
+                }}
               >
                 <Text style={styles.joinBtnText}>Add Words</Text>
               </TouchableOpacity>
@@ -1416,11 +1552,64 @@ export default function App() {
                   !canJoin && styles.joinBtnDisabled,
                 ]}
                 disabled={!canJoin}
-                onPress={() => void enterGuestRoom(cleanJoinCode, 'SPECTATE')}
+                onPress={() => {
+                  unlockAudio();
+                  hapticTap();
+                  void enterGuestRoom(cleanJoinCode, 'SPECTATE');
+                }}
               >
                 <Text style={styles.joinBtnText}>Spectate</Text>
               </TouchableOpacity>
             </View>
+          </View>
+
+          <View style={styles.prefsBar}>
+            <TouchableOpacity
+              style={[styles.prefPill, sfxEnabled ? styles.prefPillActive : styles.prefPillMuted]}
+              onPress={handleToggleSfx}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: sfxEnabled }}
+              accessibilityLabel={sfxEnabled ? 'Sound effects on' : 'Sound effects off'}
+            >
+              <MaterialIcons
+                name={sfxEnabled ? 'volume-up' : 'volume-off'}
+                size={15}
+                color={sfxEnabled ? '#1d4ed8' : '#64748b'}
+              />
+              <Text
+                style={[
+                  styles.prefPillText,
+                  sfxEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
+                ]}
+              >
+                {sfxEnabled ? 'Sound On' : 'Sound Off'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.prefPill,
+                hapticsEnabled ? styles.prefPillActive : styles.prefPillMuted,
+              ]}
+              onPress={handleToggleHaptics}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: hapticsEnabled }}
+              accessibilityLabel={hapticsEnabled ? 'Haptics on' : 'Haptics off'}
+            >
+              <MaterialIcons
+                name="vibration"
+                size={15}
+                color={hapticsEnabled ? '#1d4ed8' : '#64748b'}
+              />
+              <Text
+                style={[
+                  styles.prefPillText,
+                  hapticsEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
+                ]}
+              >
+                {hapticsEnabled ? 'Haptics On' : 'Haptics Off'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
 
@@ -1510,7 +1699,60 @@ export default function App() {
         contentContainerStyle={styles.scrollCenterContainer}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.lobbyHeader}>Host Lobby</Text>
+        <View style={styles.lobbyHeaderRow}>
+          <Text style={[styles.lobbyHeader, { marginBottom: 0 }]}>Host Lobby</Text>
+          <View style={styles.lobbyToggleRow}>
+            <TouchableOpacity
+              style={[
+                styles.compactTogglePill,
+                sfxEnabled ? styles.prefPillActive : styles.prefPillMuted,
+              ]}
+              onPress={handleToggleSfx}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: sfxEnabled }}
+              accessibilityLabel={sfxEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+            >
+              <MaterialIcons
+                name={sfxEnabled ? 'volume-up' : 'volume-off'}
+                size={14}
+                color={sfxEnabled ? '#1d4ed8' : '#64748b'}
+              />
+              <Text
+                style={[
+                  styles.compactToggleText,
+                  sfxEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
+                ]}
+              >
+                SFX
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.compactTogglePill,
+                hapticsEnabled ? styles.prefPillActive : styles.prefPillMuted,
+              ]}
+              onPress={handleToggleHaptics}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: hapticsEnabled }}
+              accessibilityLabel={hapticsEnabled ? 'Disable haptics' : 'Enable haptics'}
+            >
+              <MaterialIcons
+                name="vibration"
+                size={14}
+                color={hapticsEnabled ? '#1d4ed8' : '#64748b'}
+              />
+              <Text
+                style={[
+                  styles.compactToggleText,
+                  hapticsEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
+                ]}
+              >
+                Haptics
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         {roomCode && !isOfflineRoom ? (
           <View style={styles.qrLobbyCard}>
@@ -1767,6 +2009,91 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingTop: 10,
+  },
+  gameTopBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  gameAudioBtn: {
+    width: 34,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gameAudioBtnMuted: {
+    backgroundColor: '#f1f5f9',
+    borderColor: '#cbd5e1',
+  },
+  gameAudioBtnOnColor: {
+    backgroundColor: 'rgba(0, 0, 0, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+  },
+  prefsBar: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 340,
+    gap: 8,
+    marginTop: 10,
+  },
+  prefPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  prefPillActive: {
+    backgroundColor: '#eff6ff',
+    borderColor: '#bfdbfe',
+  },
+  prefPillMuted: {
+    backgroundColor: '#f8fafc',
+    borderColor: '#e2e8f0',
+  },
+  prefPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  prefPillTextActive: {
+    color: '#1d4ed8',
+  },
+  prefPillTextMuted: {
+    color: '#64748b',
+  },
+  lobbyHeaderRow: {
+    width: '100%',
+    maxWidth: 380,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  lobbyToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  compactTogglePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  compactToggleText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   gameRoomBadge: {
     paddingVertical: 5,

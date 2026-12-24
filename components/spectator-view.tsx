@@ -1,6 +1,16 @@
+import { hapticTap } from '@/utils/haptics';
 import { SocketConnectionStatus } from '@/utils/room-socket';
-import { PublicGameSnapshot, ROUNDS } from '@/utils/types';
-import React, { useEffect, useState } from 'react';
+import {
+  playCountdownTick,
+  playSound,
+  playToggleConfirm,
+  setSpectatorSfxEnabled,
+  stopAllSounds,
+} from '@/utils/sound';
+import { loadAudioPrefs, subscribeAudioPrefs } from '@/utils/storage';
+import { GamePhase, PublicGameSnapshot, ROUNDS } from '@/utils/types';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -26,22 +36,173 @@ export function SpectatorView({
   onSwitchToAddWords,
 }: SpectatorViewProps) {
   const [liveSeconds, setLiveSeconds] = useState<number>(60);
+  const [tvSoundOn, setTvSoundOn] = useState<boolean>(
+    () => loadAudioPrefs().spectatorSfxEnabled
+  );
+
+  const tvSoundOnRef = useRef<boolean>(tvSoundOn);
+  const prevPhaseRef = useRef<GamePhase | null>(null);
+  const prevTotalScoreRef = useRef<number | null>(null);
+  const prevTurnEndsAtRef = useRef<number | null>(null);
+  const lastTickSecondRef = useRef<number | null>(null);
+  const prevConnectionStatusRef = useRef<SocketConnectionStatus>(connectionStatus);
+  const wasDisconnectedRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!snapshot || snapshot.phase !== 'GAMEPLAY' || !snapshot.turnEndsAt) {
+    tvSoundOnRef.current = tvSoundOn;
+  }, [tvSoundOn]);
+
+  useEffect(() => {
+    return subscribeAudioPrefs((prefs) => {
+      setTvSoundOn(prefs.spectatorSfxEnabled);
+    });
+  }, []);
+
+  // Stop any active spectator sounds when leaving SpectatorView
+  useEffect(() => {
+    return () => {
+      stopAllSounds('spectator');
+    };
+  }, []);
+
+  // Reset transition refs if roomCode changes
+  useEffect(() => {
+    prevPhaseRef.current = null;
+    prevTotalScoreRef.current = null;
+    prevTurnEndsAtRef.current = null;
+    lastTickSecondRef.current = null;
+    wasDisconnectedRef.current = false;
+  }, [roomCode]);
+
+  // Suppress spurious replay sounds on the first resync snapshot after a WebSocket disconnect
+  useEffect(() => {
+    const prevStatus = prevConnectionStatusRef.current;
+    prevConnectionStatusRef.current = connectionStatus;
+
+    if (
+      prevPhaseRef.current !== null &&
+      prevStatus === 'connected' &&
+      (connectionStatus === 'reconnecting' || connectionStatus === 'connecting')
+    ) {
+      wasDisconnectedRef.current = true;
+    }
+  }, [connectionStatus]);
+
+  // Track phase & score transitions from live snapshots
+  useEffect(() => {
+    if (!snapshot) return;
+
+    const totalScore = snapshot.team1Score + snapshot.team2Score;
+    const prevPhase = prevPhaseRef.current;
+    const prevScore = prevTotalScoreRef.current;
+    const prevTurnEndsAt = prevTurnEndsAtRef.current;
+
+    if (snapshot.phase !== 'GAMEPLAY' || !snapshot.turnEndsAt) {
+      lastTickSecondRef.current = null;
+    } else if (prevPhase !== 'GAMEPLAY' || prevTurnEndsAt !== snapshot.turnEndsAt) {
+      lastTickSecondRef.current = Math.max(
+        0,
+        Math.ceil((snapshot.turnEndsAt - Date.now()) / 1000)
+      );
+    }
+
+    prevPhaseRef.current = snapshot.phase;
+    prevTotalScoreRef.current = totalScore;
+    prevTurnEndsAtRef.current = snapshot.turnEndsAt;
+
+    // Never fire sounds on initial snapshot load
+    if (prevPhase === null || prevScore === null) {
       return;
     }
 
-    const targetEnd = snapshot.turnEndsAt;
+    // Never fire spurious sounds on the first snapshot received after a reconnect
+    if (wasDisconnectedRef.current) {
+      wasDisconnectedRef.current = false;
+      return;
+    }
+
+    if (!tvSoundOnRef.current) return;
+
+    const phaseChanged = snapshot.phase !== prevPhase;
+    if (phaseChanged) {
+      if (snapshot.phase === 'TIMES_UP') {
+        playSound('timesUp', { channel: 'spectator' });
+        return;
+      }
+      if (snapshot.phase === 'ROUND_OVER') {
+        playSound('roundOver', { channel: 'spectator' });
+        return;
+      }
+      if (snapshot.phase === 'GAME_OVER') {
+        playSound('gameOver', { channel: 'spectator' });
+        return;
+      }
+    }
+
+    if (snapshot.phase === 'GAMEPLAY' && totalScore > prevScore) {
+      playSound('correct', { channel: 'spectator' });
+    }
+  }, [snapshot]);
+
+  const gameplayTurnEndsAt =
+    snapshot && snapshot.phase === 'GAMEPLAY' ? snapshot.turnEndsAt : null;
+
+  useEffect(() => {
+    if (!gameplayTurnEndsAt) {
+      return;
+    }
+
     const update = () => {
-      const remaining = Math.max(0, Math.ceil((targetEnd - Date.now()) / 1000));
+      const remaining = Math.max(0, Math.ceil((gameplayTurnEndsAt - Date.now()) / 1000));
       setLiveSeconds(remaining);
+
+      if (!tvSoundOnRef.current) {
+        lastTickSecondRef.current = remaining;
+        return;
+      }
+
+      const prevSecond = lastTickSecondRef.current;
+      if (prevSecond === null) {
+        lastTickSecondRef.current = remaining;
+        return;
+      }
+
+      if (remaining < prevSecond) {
+        lastTickSecondRef.current = remaining;
+        if (remaining === 10) {
+          playSound('warning10s', { channel: 'spectator' });
+        } else if (remaining >= 1 && remaining <= 5) {
+          playCountdownTick(remaining, { channel: 'spectator' });
+        }
+      }
     };
 
     update();
     const id = setInterval(update, 200);
     return () => clearInterval(id);
-  }, [snapshot]);
+  }, [gameplayTurnEndsAt]);
+
+  const handleToggleTvSound = useCallback(() => {
+    const next = !tvSoundOn;
+    tvSoundOnRef.current = next;
+    setTvSoundOn(next);
+    setSpectatorSfxEnabled(next);
+
+    if (next) {
+      // Sync refs to current state so enabling audio mid-game only fires future transitions
+      if (snapshot) {
+        prevPhaseRef.current = snapshot.phase;
+        prevTotalScoreRef.current = snapshot.team1Score + snapshot.team2Score;
+        prevTurnEndsAtRef.current = snapshot.turnEndsAt;
+        lastTickSecondRef.current =
+          snapshot.phase === 'GAMEPLAY' && snapshot.turnEndsAt
+            ? Math.max(0, Math.ceil((snapshot.turnEndsAt - Date.now()) / 1000))
+            : null;
+      }
+      playToggleConfirm('spectator');
+    }
+    hapticTap();
+  }, [tvSoundOn, snapshot]);
 
   const statusColor =
     connectionStatus === 'connected'
@@ -77,9 +238,33 @@ export function SpectatorView({
           </View>
         </View>
 
-        <TouchableOpacity onPress={onExit} style={styles.exitBtn}>
-          <Text style={styles.exitBtnText}>Exit</Text>
-        </TouchableOpacity>
+        <View style={styles.topRight}>
+          <TouchableOpacity
+            onPress={handleToggleTvSound}
+            style={[styles.soundPill, tvSoundOn ? styles.soundPillActive : styles.soundPillMuted]}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: tvSoundOn }}
+            accessibilityLabel={tvSoundOn ? 'Mute TV spectator sound' : 'Enable TV spectator sound'}
+          >
+            <MaterialIcons
+              name={tvSoundOn ? 'volume-up' : 'volume-off'}
+              size={14}
+              color={tvSoundOn ? '#15803d' : '#64748b'}
+            />
+            <Text
+              style={[
+                styles.soundPillText,
+                tvSoundOn ? styles.soundPillTextActive : styles.soundPillTextMuted,
+              ]}
+            >
+              {tvSoundOn ? 'TV Sound On' : 'Sound Off'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onExit} style={styles.exitBtn}>
+            <Text style={styles.exitBtnText}>Exit</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.roleTag}>
@@ -262,14 +447,48 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
     marginBottom: 6,
   },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  soundPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  soundPillActive: {
+    backgroundColor: '#f0fdf4',
+    borderColor: '#86efac',
+  },
+  soundPillMuted: {
+    backgroundColor: '#f8fafc',
+    borderColor: '#e2e8f0',
+  },
+  soundPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  soundPillTextActive: {
+    color: '#15803d',
+  },
+  soundPillTextMuted: {
+    color: '#64748b',
   },
   roomPill: {
     backgroundColor: '#eff6ff',
