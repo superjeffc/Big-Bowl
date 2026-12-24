@@ -36,19 +36,28 @@ function isNative(): boolean {
   return Platform.OS === 'ios' || Platform.OS === 'android';
 }
 
-function canVibrateTouchWeb(): boolean {
+type NavigatorWithActivation = Navigator & {
+  userActivation?: {
+    hasBeenActive?: boolean;
+  };
+};
+
+function canVibrateWeb(requirePriorActivation: boolean): boolean {
   if (Platform.OS !== 'web' || typeof navigator === 'undefined') return false;
   if (typeof navigator.vibrate !== 'function') return false;
-  if (typeof window === 'undefined') return false;
-  const isTouchDevice =
-    'ontouchstart' in window ||
-    (typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 0) ||
-    (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
-  return isTouchDevice;
+
+  if (requirePriorActivation) {
+    const nav = navigator as NavigatorWithActivation;
+    if (nav.userActivation && nav.userActivation.hasBeenActive === false) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
-function vibrateWeb(pattern: number | number[]): void {
-  if (!canVibrateTouchWeb()) return;
+function vibrateWeb(pattern: number | number[], requirePriorActivation = false): void {
+  if (!canVibrateWeb(requirePriorActivation)) return;
   try {
     navigator.vibrate(pattern);
   } catch {
@@ -80,7 +89,8 @@ export function hapticTap(): void {
   if (isNative()) {
     safeImpact(Haptics.ImpactFeedbackStyle.Light);
   } else {
-    vibrateWeb(10);
+    // Android Chrome motors need ~30-40ms to spin up perceptibly via navigator.vibrate
+    vibrateWeb(35);
   }
 }
 
@@ -92,7 +102,7 @@ export function hapticCorrect(): void {
   if (isNative()) {
     safeNotification(Haptics.NotificationFeedbackType.Success);
   } else {
-    vibrateWeb(22);
+    vibrateWeb([45, 50, 65]);
   }
 }
 
@@ -104,7 +114,7 @@ export function hapticPass(): void {
   if (isNative()) {
     safeImpact(Haptics.ImpactFeedbackStyle.Medium);
   } else {
-    vibrateWeb(18);
+    vibrateWeb(60);
   }
 }
 
@@ -116,7 +126,7 @@ export function hapticCountdownTick(): void {
   if (isNative()) {
     safeImpact(Haptics.ImpactFeedbackStyle.Light);
   } else {
-    vibrateWeb(12);
+    vibrateWeb(40, true);
   }
 }
 
@@ -145,7 +155,7 @@ export function hapticTimesUp(): void {
   }
 
   // Web: use Web Vibration API [vibrate, pause, vibrate] on supporting mobile browsers
-  vibrateWeb([400, 140, 400]);
+  vibrateWeb([400, 140, 400], true);
 }
 
 /**
@@ -169,5 +179,5 @@ export function hapticCelebration(): void {
     return;
   }
 
-  vibrateWeb([35, 90, 65]);
+  vibrateWeb([70, 80, 110, 80, 160], true);
 }

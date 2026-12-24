@@ -220,7 +220,7 @@ export default function App() {
     setHapticsEnabledState(next);
     setHapticsEnabled(next);
     if (next) {
-      hapticTap();
+      hapticCorrect();
     }
   }, [hapticsEnabled]);
 
