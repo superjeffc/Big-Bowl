@@ -46,12 +46,16 @@ export interface AudioPrefs {
   sfxEnabled: boolean;
   hapticsEnabled: boolean;
   spectatorSfxEnabled: boolean;
+  announcerEnabled: boolean;
+  spectatorAnnouncerEnabled: boolean;
 }
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   sfxEnabled: true,
   hapticsEnabled: true,
   spectatorSfxEnabled: false,
+  announcerEnabled: true,
+  spectatorAnnouncerEnabled: false,
 };
 
 const HOST_SESSION_KEY = 'bigbowl_host_session_v1';
@@ -214,6 +218,14 @@ export function loadAudioPrefs(): AudioPrefs {
         typeof parsed.spectatorSfxEnabled === 'boolean'
           ? parsed.spectatorSfxEnabled
           : DEFAULT_AUDIO_PREFS.spectatorSfxEnabled,
+      announcerEnabled:
+        typeof parsed.announcerEnabled === 'boolean'
+          ? parsed.announcerEnabled
+          : DEFAULT_AUDIO_PREFS.announcerEnabled,
+      spectatorAnnouncerEnabled:
+        typeof parsed.spectatorAnnouncerEnabled === 'boolean'
+          ? parsed.spectatorAnnouncerEnabled
+          : DEFAULT_AUDIO_PREFS.spectatorAnnouncerEnabled,
     };
   } catch {
     return { ...DEFAULT_AUDIO_PREFS };
@@ -230,6 +242,14 @@ export function saveAudioPrefs(prefs: Partial<AudioPrefs>): AudioPrefs {
       typeof prefs.spectatorSfxEnabled === 'boolean'
         ? prefs.spectatorSfxEnabled
         : current.spectatorSfxEnabled,
+    announcerEnabled:
+      typeof prefs.announcerEnabled === 'boolean'
+        ? prefs.announcerEnabled
+        : current.announcerEnabled,
+    spectatorAnnouncerEnabled:
+      typeof prefs.spectatorAnnouncerEnabled === 'boolean'
+        ? prefs.spectatorAnnouncerEnabled
+        : current.spectatorAnnouncerEnabled,
   };
   setRawItem(AUDIO_PREFS_KEY, JSON.stringify(next));
   for (const listener of audioPrefsListeners) {

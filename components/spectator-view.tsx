@@ -1,3 +1,15 @@
+import { AnnouncerMicIcon } from '@/components/announcer-toggle';
+import {
+  announceGameOver,
+  announceRoundComplete,
+  announceRoundStart,
+  announceTeamTurn,
+  announceTimesUp,
+  preloadRoundTransitionClips,
+  setSpectatorAnnouncerEnabled,
+  stopAnnouncer,
+  unlockAnnouncerAudio,
+} from '@/utils/announcer';
 import { hapticTap } from '@/utils/haptics';
 import { SocketConnectionStatus } from '@/utils/room-socket';
 import {
@@ -39,9 +51,15 @@ export function SpectatorView({
   const [tvSoundOn, setTvSoundOn] = useState<boolean>(
     () => loadAudioPrefs().spectatorSfxEnabled
   );
+  const [announcerOn, setAnnouncerOn] = useState<boolean>(
+    () => loadAudioPrefs().spectatorAnnouncerEnabled
+  );
 
   const tvSoundOnRef = useRef<boolean>(tvSoundOn);
+  const announcerOnRef = useRef<boolean>(announcerOn);
   const prevPhaseRef = useRef<GamePhase | null>(null);
+  const prevRoundIndexRef = useRef<number | null>(null);
+  const prevCurrentTeamRef = useRef<1 | 2 | null>(null);
   const prevTotalScoreRef = useRef<number | null>(null);
   const prevTurnEndsAtRef = useRef<number | null>(null);
   const lastTickSecondRef = useRef<number | null>(null);
@@ -53,26 +71,51 @@ export function SpectatorView({
   }, [tvSoundOn]);
 
   useEffect(() => {
+    announcerOnRef.current = announcerOn;
+  }, [announcerOn]);
+
+  useEffect(() => {
     return subscribeAudioPrefs((prefs) => {
       setTvSoundOn(prefs.spectatorSfxEnabled);
+      setAnnouncerOn(prefs.spectatorAnnouncerEnabled);
     });
   }, []);
 
-  // Stop any active spectator sounds when leaving SpectatorView
+  // Stop any active spectator sounds/voice when leaving SpectatorView
   useEffect(() => {
     return () => {
       stopAllSounds('spectator');
+      stopAnnouncer();
     };
   }, []);
+
+  useEffect(() => {
+    if (connectionStatus === 'expired') {
+      stopAnnouncer();
+    }
+  }, [connectionStatus]);
 
   // Reset transition refs if roomCode changes
   useEffect(() => {
     prevPhaseRef.current = null;
+    prevRoundIndexRef.current = null;
+    prevCurrentTeamRef.current = null;
     prevTotalScoreRef.current = null;
     prevTurnEndsAtRef.current = null;
     lastTickSecondRef.current = null;
     wasDisconnectedRef.current = false;
   }, [roomCode]);
+
+  useEffect(() => {
+    if (
+      announcerOn &&
+      snapshot &&
+      snapshot.phase !== 'GAMEPLAY' &&
+      snapshot.phase !== 'GAME_OVER'
+    ) {
+      preloadRoundTransitionClips(snapshot.roundIndex);
+    }
+  }, [announcerOn, snapshot]);
 
   // Suppress spurious replay sounds on the first resync snapshot after a WebSocket disconnect
   useEffect(() => {
@@ -94,6 +137,8 @@ export function SpectatorView({
 
     const totalScore = snapshot.team1Score + snapshot.team2Score;
     const prevPhase = prevPhaseRef.current;
+    const prevRoundIndex = prevRoundIndexRef.current;
+    const prevCurrentTeam = prevCurrentTeamRef.current;
     const prevScore = prevTotalScoreRef.current;
     const prevTurnEndsAt = prevTurnEndsAtRef.current;
 
@@ -107,8 +152,19 @@ export function SpectatorView({
     }
 
     prevPhaseRef.current = snapshot.phase;
+    prevRoundIndexRef.current = snapshot.roundIndex;
+    prevCurrentTeamRef.current = snapshot.currentTeam;
     prevTotalScoreRef.current = totalScore;
     prevTurnEndsAtRef.current = snapshot.turnEndsAt;
+
+    // Never allow announcer speech during gameplay, pause, or lobby
+    if (
+      snapshot.phase === 'GAMEPLAY' ||
+      snapshot.phase === 'PAUSED' ||
+      snapshot.phase === 'LOBBY'
+    ) {
+      stopAnnouncer();
+    }
 
     // Never fire sounds on initial snapshot load
     if (prevPhase === null || prevScore === null) {
@@ -121,9 +177,43 @@ export function SpectatorView({
       return;
     }
 
+    const phaseChanged = snapshot.phase !== prevPhase;
+
+    // Optional opt-in Spectator Voice Announcer (OFF by default; transitions only, never gameplay)
+    if (announcerOnRef.current) {
+      if (
+        snapshot.phase === 'TURN_START' &&
+        (phaseChanged ||
+          prevRoundIndex !== snapshot.roundIndex ||
+          prevCurrentTeam !== snapshot.currentTeam)
+      ) {
+        if (
+          prevPhase === 'LOBBY' ||
+          prevPhase === 'ROUND_OVER' ||
+          prevRoundIndex !== snapshot.roundIndex
+        ) {
+          announceRoundStart(snapshot.roundIndex, snapshot.currentTeam);
+        } else if (prevPhase === 'TIMES_UP' || prevCurrentTeam !== snapshot.currentTeam) {
+          announceTeamTurn(snapshot.currentTeam, tvSoundOnRef.current ? 180 : 0);
+        }
+      } else if (phaseChanged && snapshot.phase === 'TIMES_UP') {
+        const nextTeam: 1 | 2 = snapshot.currentTeam === 1 ? 2 : 1;
+        announceTimesUp(nextTeam, tvSoundOnRef.current ? 380 : 0);
+      } else if (phaseChanged && snapshot.phase === 'ROUND_OVER') {
+        announceRoundComplete(snapshot.roundIndex, tvSoundOnRef.current ? 380 : 0);
+      } else if (phaseChanged && snapshot.phase === 'GAME_OVER') {
+        const winner: 1 | 2 | 'tie' =
+          snapshot.team1Score > snapshot.team2Score
+            ? 1
+            : snapshot.team2Score > snapshot.team1Score
+              ? 2
+              : 'tie';
+        announceGameOver(winner, tvSoundOnRef.current ? 450 : 0);
+      }
+    }
+
     if (!tvSoundOnRef.current) return;
 
-    const phaseChanged = snapshot.phase !== prevPhase;
     if (phaseChanged) {
       if (snapshot.phase === 'TIMES_UP') {
         playSound('timesUp', { channel: 'spectator' });
@@ -192,6 +282,8 @@ export function SpectatorView({
       // Sync refs to current state so enabling audio mid-game only fires future transitions
       if (snapshot) {
         prevPhaseRef.current = snapshot.phase;
+        prevRoundIndexRef.current = snapshot.roundIndex;
+        prevCurrentTeamRef.current = snapshot.currentTeam;
         prevTotalScoreRef.current = snapshot.team1Score + snapshot.team2Score;
         prevTurnEndsAtRef.current = snapshot.turnEndsAt;
         lastTickSecondRef.current =
@@ -203,6 +295,25 @@ export function SpectatorView({
     }
     hapticTap();
   }, [tvSoundOn, snapshot]);
+
+  const handleToggleAnnouncer = useCallback(() => {
+    const next = !announcerOn;
+    announcerOnRef.current = next;
+    setAnnouncerOn(next);
+    setSpectatorAnnouncerEnabled(next);
+
+    if (next) {
+      unlockAnnouncerAudio();
+      if (snapshot) {
+        prevPhaseRef.current = snapshot.phase;
+        prevRoundIndexRef.current = snapshot.roundIndex;
+        prevCurrentTeamRef.current = snapshot.currentTeam;
+      }
+    } else {
+      stopAnnouncer();
+    }
+    hapticTap();
+  }, [announcerOn, snapshot]);
 
   const statusColor =
     connectionStatus === 'connected'
@@ -240,6 +351,33 @@ export function SpectatorView({
 
         <View style={styles.topRight}>
           <TouchableOpacity
+            onPress={handleToggleAnnouncer}
+            style={[
+              styles.soundPill,
+              announcerOn ? styles.soundPillActive : styles.soundPillMuted,
+            ]}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: announcerOn }}
+            accessibilityLabel={
+              announcerOn ? 'Mute spectator voice announcer' : 'Enable spectator voice announcer'
+            }
+          >
+            <AnnouncerMicIcon
+              enabled={announcerOn}
+              size={13}
+              color={announcerOn ? '#15803d' : '#64748b'}
+            />
+            <Text
+              style={[
+                styles.soundPillText,
+                announcerOn ? styles.soundPillTextActive : styles.soundPillTextMuted,
+              ]}
+            >
+              {announcerOn ? 'Voice On' : 'Voice Off'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             onPress={handleToggleTvSound}
             style={[styles.soundPill, tvSoundOn ? styles.soundPillActive : styles.soundPillMuted]}
             accessibilityRole="switch"
@@ -257,7 +395,7 @@ export function SpectatorView({
                 tvSoundOn ? styles.soundPillTextActive : styles.soundPillTextMuted,
               ]}
             >
-              {tvSoundOn ? 'TV Sound On' : 'Sound Off'}
+              {tvSoundOn ? 'SFX On' : 'SFX Off'}
             </Text>
           </TouchableOpacity>
 

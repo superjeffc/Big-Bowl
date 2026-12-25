@@ -1,6 +1,18 @@
+import { AnnouncerMicIcon } from '@/components/announcer-toggle';
 import { QRCodeMatrix } from '@/components/qr-code';
 import { SpectatorView } from '@/components/spectator-view';
 import { MIN_BATCH_WORDS, WordBatchForm } from '@/components/word-batch-form';
+import {
+  announceGameOver,
+  announceRoundComplete,
+  announceRoundStart,
+  announceTeamTurn,
+  announceTimesUp,
+  preloadRoundTransitionClips,
+  setAnnouncerEnabled,
+  stopAnnouncer,
+  unlockAnnouncerAudio,
+} from '@/utils/announcer';
 import {
   hapticCelebration,
   hapticCorrect,
@@ -191,19 +203,45 @@ export default function App() {
   const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(
     () => loadAudioPrefs().hapticsEnabled
   );
+  const [announcerEnabled, setAnnouncerEnabledState] = useState<boolean>(
+    () => loadAudioPrefs().announcerEnabled
+  );
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastTickSecondRef = useRef<number | null>(null);
   const hostSocketRef = useRef<RoomSocketHandle | null>(null);
   const lastBroadcastKeyRef = useRef<string>('');
   const hydratedRef = useRef(false);
+  const announcerEnabledRef = useRef(announcerEnabled);
+  announcerEnabledRef.current = announcerEnabled;
+  const sfxEnabledRef = useRef(sfxEnabled);
+  sfxEnabledRef.current = sfxEnabled;
+  const currentTeamRef = useRef<1 | 2>(currentTeam);
+  currentTeamRef.current = currentTeam;
 
   useEffect(() => {
     return subscribeAudioPrefs((prefs) => {
       setSfxEnabledState(prefs.sfxEnabled);
       setHapticsEnabledState(prefs.hapticsEnabled);
+      setAnnouncerEnabledState(prefs.announcerEnabled);
     });
   }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAnnouncer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      guestRoomCode === null &&
+      announcerEnabled &&
+      (screen === 'TURN_START' || screen === 'TIMES_UP' || screen === 'ROUND_OVER')
+    ) {
+      preloadRoundTransitionClips(roundIndex);
+    }
+  }, [guestRoomCode, announcerEnabled, screen, roundIndex]);
 
   const handleToggleSfx = useCallback(() => {
     const next = !sfxEnabled;
@@ -223,6 +261,19 @@ export default function App() {
       hapticCorrect();
     }
   }, [hapticsEnabled]);
+
+  const handleToggleAnnouncer = useCallback(() => {
+    const next = !announcerEnabled;
+    announcerEnabledRef.current = next;
+    setAnnouncerEnabledState(next);
+    setAnnouncerEnabled(next);
+    if (next) {
+      unlockAnnouncerAudio();
+    } else {
+      stopAnnouncer();
+    }
+    hapticTap();
+  }, [announcerEnabled]);
 
   const totalLobbyWords = remoteWordCount + hostWords.length;
 
@@ -752,6 +803,10 @@ export default function App() {
         setIsTimerRunning(false);
         setTurnEndsAt(null);
         setScreen('TIMES_UP');
+        if (announcerEnabledRef.current) {
+          const nextTeam: 1 | 2 = currentTeamRef.current === 1 ? 2 : 1;
+          announceTimesUp(nextTeam, sfxEnabledRef.current ? 380 : 0);
+        }
       }
     };
 
@@ -778,6 +833,7 @@ export default function App() {
   }, []);
 
   const resetGame = useCallback(() => {
+    stopAnnouncer();
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -885,6 +941,9 @@ export default function App() {
 
   const startGame = async () => {
     unlockAudio();
+    if (announcerEnabledRef.current) {
+      unlockAnnouncerAudio();
+    }
     hapticTap();
     setIsStartingGame(true);
     try {
@@ -945,6 +1004,9 @@ export default function App() {
       setPausedScreen(null);
       setPausedTimeLeft(null);
       setScreen('TURN_START');
+      if (announcerEnabledRef.current) {
+        announceRoundStart(0, 1);
+      }
     } finally {
       setIsStartingGame(false);
     }
@@ -1001,6 +1063,7 @@ export default function App() {
     }
 
     const confirmQuit = () => {
+      stopAnnouncer();
       setPausedScreen(activeGameScreen);
       setPausedTimeLeft(frozenSeconds);
       setScreen('HOME');
@@ -1040,6 +1103,9 @@ export default function App() {
   const handleResumeGame = () => {
     if (!pausedScreen) return;
     unlockAudio();
+    if (announcerEnabledRef.current) {
+      unlockAnnouncerAudio();
+    }
     hapticTap();
     const target = pausedScreen;
     const savedSecs = pausedTimeLeft;
@@ -1049,6 +1115,7 @@ export default function App() {
     setPausedTimeLeft(null);
 
     if (target === 'GAMEPLAY') {
+      stopAnnouncer();
       const secs = savedSecs && savedSecs > 0 ? savedSecs : TIME_LIMIT;
       lastTickSecondRef.current = Math.min(lastTickSecondRef.current ?? secs, secs);
       setTimeLeft(secs);
@@ -1074,6 +1141,10 @@ export default function App() {
 
   const startTurn = () => {
     unlockAudio();
+    if (announcerEnabledRef.current) {
+      unlockAnnouncerAudio();
+    }
+    stopAnnouncer();
     lastTickSecondRef.current = TIME_LIMIT;
     playSound('turnStart');
     hapticTap();
@@ -1107,6 +1178,10 @@ export default function App() {
       playSound('roundOver');
       hapticCelebration();
       setScreen('ROUND_OVER');
+      if (announcerEnabledRef.current) {
+        unlockAnnouncerAudio();
+        announceRoundComplete(roundIndex, sfxEnabledRef.current ? 380 : 0);
+      }
     } else {
       playSound('correct');
       hapticCorrect();
@@ -1127,9 +1202,14 @@ export default function App() {
     hapticPass();
 
     const shuffledRemaining = shuffle(activeWords);
+    const nextTeam: 1 | 2 = currentTeam === 1 ? 2 : 1;
     setActiveWords(shuffledRemaining);
-    setCurrentTeam((prev) => (prev === 1 ? 2 : 1));
+    setCurrentTeam(nextTeam);
     setScreen('TURN_START');
+    if (announcerEnabledRef.current) {
+      unlockAnnouncerAudio();
+      announceTeamTurn(nextTeam, sfxEnabledRef.current ? 180 : 0);
+    }
   };
 
   const nextRound = () => {
@@ -1139,13 +1219,24 @@ export default function App() {
       playSound('gameOver');
       hapticCelebration();
       setScreen('GAME_OVER');
+      if (announcerEnabledRef.current) {
+        unlockAnnouncerAudio();
+        const winner: 1 | 2 | 'tie' =
+          team1Score > team2Score ? 1 : team2Score > team1Score ? 2 : 'tie';
+        announceGameOver(winner, sfxEnabledRef.current ? 450 : 0);
+      }
     } else {
       hapticTap();
+      const nextTeam: 1 | 2 = currentTeam === 1 ? 2 : 1;
       setRoundIndex(nextRoundIdx);
       setActiveWords(shuffle(words));
-      setCurrentTeam(currentTeam === 1 ? 2 : 1);
+      setCurrentTeam(nextTeam);
       setTurnEndsAt(null);
       setScreen('TURN_START');
+      if (announcerEnabledRef.current) {
+        unlockAnnouncerAudio();
+        announceRoundStart(nextRoundIdx, nextTeam);
+      }
     }
   };
 
@@ -1416,6 +1507,30 @@ export default function App() {
         <TouchableOpacity
           style={[
             styles.gameAudioBtn,
+            !announcerEnabled && styles.gameAudioBtnMuted,
+            onColoredBackground && styles.gameAudioBtnOnColor,
+          ]}
+          onPress={handleToggleAnnouncer}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: announcerEnabled }}
+          accessibilityLabel={announcerEnabled ? 'Mute voice announcer' : 'Enable voice announcer'}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+        >
+          <AnnouncerMicIcon
+            enabled={announcerEnabled}
+            size={15}
+            color={
+              onColoredBackground
+                ? '#ffffff'
+                : announcerEnabled
+                  ? '#1d4ed8'
+                  : '#64748b'
+            }
+          />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[
+            styles.gameAudioBtn,
             !sfxEnabled && styles.gameAudioBtnMuted,
             onColoredBackground && styles.gameAudioBtnOnColor,
           ]}
@@ -1582,7 +1697,32 @@ export default function App() {
                   sfxEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
                 ]}
               >
-                {sfxEnabled ? 'Sound On' : 'Sound Off'}
+                {sfxEnabled ? 'SFX On' : 'SFX Off'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.prefPill,
+                announcerEnabled ? styles.prefPillActive : styles.prefPillMuted,
+              ]}
+              onPress={handleToggleAnnouncer}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: announcerEnabled }}
+              accessibilityLabel={announcerEnabled ? 'Voice announcer on' : 'Voice announcer off'}
+            >
+              <AnnouncerMicIcon
+                enabled={announcerEnabled}
+                size={14}
+                color={announcerEnabled ? '#1d4ed8' : '#64748b'}
+              />
+              <Text
+                style={[
+                  styles.prefPillText,
+                  announcerEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
+                ]}
+              >
+                {announcerEnabled ? 'Voice On' : 'Voice Off'}
               </Text>
             </TouchableOpacity>
 
@@ -1607,7 +1747,7 @@ export default function App() {
                   hapticsEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
                 ]}
               >
-                {hapticsEnabled ? 'Haptics On' : 'Haptics Off'}
+                Haptics
               </Text>
             </TouchableOpacity>
           </View>
@@ -1702,6 +1842,31 @@ export default function App() {
         <View style={styles.lobbyHeaderRow}>
           <Text style={[styles.lobbyHeader, { marginBottom: 0 }]}>Host Lobby</Text>
           <View style={styles.lobbyToggleRow}>
+            <TouchableOpacity
+              style={[
+                styles.compactTogglePill,
+                announcerEnabled ? styles.prefPillActive : styles.prefPillMuted,
+              ]}
+              onPress={handleToggleAnnouncer}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: announcerEnabled }}
+              accessibilityLabel={announcerEnabled ? 'Mute voice announcer' : 'Enable voice announcer'}
+            >
+              <AnnouncerMicIcon
+                enabled={announcerEnabled}
+                size={13}
+                color={announcerEnabled ? '#1d4ed8' : '#64748b'}
+              />
+              <Text
+                style={[
+                  styles.compactToggleText,
+                  announcerEnabled ? styles.prefPillTextActive : styles.prefPillTextMuted,
+                ]}
+              >
+                Voice
+              </Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={[
                 styles.compactTogglePill,
@@ -1948,15 +2113,50 @@ export default function App() {
     if (team2Score > team1Score) winner = 'Team 2 Wins!';
 
     return (
-      <View style={styles.centerContainer}>
-        <Text style={[styles.header, { color: '#ef4444' }]}>{winner}</Text>
-        <View style={styles.scoreBoard}>
-          <Text style={[styles.scoreText, { fontSize: 24 }]}>Team 1: {team1Score}</Text>
-          <Text style={[styles.scoreText, { fontSize: 24 }]}>Team 2: {team2Score}</Text>
+      <View style={styles.gameScreenWrap}>
+        <View style={styles.gameTopBar}>
+          <View />
+          <View style={styles.gameTopBarRight}>
+            <TouchableOpacity
+              style={[styles.gameAudioBtn, !announcerEnabled && styles.gameAudioBtnMuted]}
+              onPress={handleToggleAnnouncer}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: announcerEnabled }}
+              accessibilityLabel={announcerEnabled ? 'Mute voice announcer' : 'Enable voice announcer'}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            >
+              <AnnouncerMicIcon
+                enabled={announcerEnabled}
+                size={15}
+                color={announcerEnabled ? '#1d4ed8' : '#64748b'}
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.gameAudioBtn, !sfxEnabled && styles.gameAudioBtnMuted]}
+              onPress={handleToggleSfx}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: sfxEnabled }}
+              accessibilityLabel={sfxEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            >
+              <MaterialIcons
+                name={sfxEnabled ? 'volume-up' : 'volume-off'}
+                size={16}
+                color={sfxEnabled ? '#1d4ed8' : '#64748b'}
+              />
+            </TouchableOpacity>
+          </View>
         </View>
-        <TouchableOpacity style={styles.btnPrimary} onPress={resetGame}>
-          <Text style={styles.btnText}>Play Again</Text>
-        </TouchableOpacity>
+        <View style={styles.centerContainer}>
+          <Text style={[styles.header, { color: '#ef4444' }]}>{winner}</Text>
+          <View style={styles.scoreBoard}>
+            <Text style={[styles.scoreText, { fontSize: 24 }]}>Team 1: {team1Score}</Text>
+            <Text style={[styles.scoreText, { fontSize: 24 }]}>Team 2: {team2Score}</Text>
+          </View>
+          <TouchableOpacity style={styles.btnPrimary} onPress={resetGame}>
+            <Text style={styles.btnText}>Play Again</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   };

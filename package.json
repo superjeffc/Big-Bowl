@@ -6,6 +6,7 @@
     "start": "expo start",
     "build:web": "npx expo export -p web",
     "typecheck": "npx tsc --noEmit && npx tsc -p tsconfig.worker.json --noEmit",
+    "generate:announcer": "node scripts/generate-announcer-clips.mjs",
     "deploy": "npm run build:web && npx wrangler deploy",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",

@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "model": "gemini-3.8-flash-tts",
+  "voice": "Fenrir",
+  "clips": [
+    {
+      "id": "round-1-team-1",
+      "category": "round_start",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Welcome to Big Bowl! <short pause> Round one, Taboo! Describe the word with phrases, no saying any part of it. Team one, you're up first!"
+    },
+    {
+      "id": "round-2-team-1",
+      "category": "round_start",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Round two, Charades! <short pause> Gestures only, no talking or sound effects! Team one, take the stage!"
+    },
+    {
+      "id": "round-2-team-2",
+      "category": "round_start",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Round two, Charades! <short pause> Gestures only, no talking or sound effects! Team two, take the stage!"
+    },
+    {
+      "id": "round-3-team-1",
+      "category": "round_start",
+      "style": "excited, upbeat game show announcer",
+      "text": "Final round! <short pause> Round three, Password! One single word clue only! Team one, kick us off!"
+    },
+    {
+      "id": "round-3-team-2",
+      "category": "round_start",
+      "style": "excited, upbeat game show announcer",
+      "text": "Final round! <short pause> Round three, Password! One single word clue only! Team two, kick us off!"
+    },
+    {
+      "id": "times-up-to-team-2-a",
+      "category": "times_up",
+      "style": "urgent, upbeat game show announcer",
+      "text": "Time's up! <short pause> Pass the phone to Team two!"
+    },
+    {
+      "id": "times-up-to-team-2-b",
+      "category": "times_up",
+      "style": "urgent, upbeat game show announcer",
+      "text": "And that's time! <short pause> Hand it over to Team two!"
+    },
+    {
+      "id": "times-up-to-team-1-a",
+      "category": "times_up",
+      "style": "urgent, upbeat game show announcer",
+      "text": "Time's up! <short pause> Pass the phone to Team one!"
+    },
+    {
+      "id": "times-up-to-team-1-b",
+      "category": "times_up",
+      "style": "urgent, upbeat game show announcer",
+      "text": "And that's time! <short pause> Hand it over to Team one!"
+    },
+    {
+      "id": "turn-team-1-a",
+      "category": "team_turn",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Team one, you're up! Tap begin when you're ready."
+    },
+    {
+      "id": "turn-team-1-b",
+      "category": "team_turn",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Alright Team one, your turn in the spotlight!"
+    },
+    {
+      "id": "turn-team-1-c",
+      "category": "team_turn",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Team one is on deck! Let's see what you've got!"
+    },
+    {
+      "id": "turn-team-2-a",
+      "category": "team_turn",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Team two, you're up! Tap begin when you're ready."
+    },
+    {
+      "id": "turn-team-2-b",
+      "category": "team_turn",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Alright Team two, your turn in the spotlight!"
+    },
+    {
+      "id": "turn-team-2-c",
+      "category": "team_turn",
+      "style": "energetic, upbeat game show announcer",
+      "text": "Team two is on deck! Let's see what you've got!"
+    },
+    {
+      "id": "round-1-complete",
+      "category": "round_complete",
+      "style": "excited, celebratory game show announcer",
+      "text": "That's the bowl! Round one is in the books! Get ready for Charades!"
+    },
+    {
+      "id": "round-2-complete",
+      "category": "round_complete",
+      "style": "excited, celebratory game show announcer",
+      "text": "Bowl cleared! Round two is done! Only Password left to decide it all!"
+    },
+    {
+      "id": "round-3-complete",
+      "category": "round_complete",
+      "style": "excited, celebratory game show announcer",
+      "text": "<gasp> That's the very last word! All three rounds are complete!"
+    },
+    {
+      "id": "game-over-team-1",
+      "category": "game_over",
+      "style": "excited, celebratory game show announcer",
+      "text": "Game over! <short pause> Team one takes the victory! What a game!"
+    },
+    {
+      "id": "game-over-team-2",
+      "category": "game_over",
+      "style": "excited, celebratory game show announcer",
+      "text": "Game over! <short pause> Team two takes the victory! What a game!"
+    },
+    {
+      "id": "game-over-tie",
+      "category": "game_over",
+      "style": "excited, dramatic game show announcer",
+      "text": "<gasp> Unbelievable! <short pause> It's a tie! Time for a rematch!"
+    }
+  ]
+}
