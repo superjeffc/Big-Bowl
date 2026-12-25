@@ -687,6 +687,14 @@ function playNativeSound(
 // ============================================================================
 
 /**
+ * Exposes the shared Web AudioContext so speech/announcer playback reuses the exact
+ * same unlocked context as SFX (avoiding dual-context suspension quirks on iOS Safari).
+ */
+export function getSharedWebAudioContext(): AudioContext | null {
+  return getWebAudioContext();
+}
+
+/**
  * Call synchronously inside user-gesture handlers (e.g., tapping Begin, New Game,
  * or Sound Toggle) to unlock Web Audio on iOS Safari / mobile Chrome and warm up
  * native expo-audio players so subsequent timer ticks and buzzers play instantly.

@@ -9,6 +9,7 @@ import {
   announceTeamTurn,
   announceTimesUp,
   preloadRoundTransitionClips,
+  setAnnouncerBlocked,
   setAnnouncerEnabled,
   stopAnnouncer,
   unlockAnnouncerAudio,
@@ -49,6 +50,7 @@ import {
 } from '@/utils/storage';
 import { GamePhase, HostStateUpdate, PublicGameSnapshot, ROUNDS } from '@/utils/types';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -233,6 +235,25 @@ export default function App() {
     };
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        stopAnnouncer();
+      };
+    }, [])
+  );
+
+  // Hard gate: never allow announcer audio during GAMEPLAY, HOME, LOBBY, or HOW_TO
+  useEffect(() => {
+    if (guestRoomCode !== null) return;
+    const isTransitionScreen =
+      screen === 'TURN_START' ||
+      screen === 'TIMES_UP' ||
+      screen === 'ROUND_OVER' ||
+      screen === 'GAME_OVER';
+    setAnnouncerBlocked(!isTransitionScreen);
+  }, [guestRoomCode, screen]);
+
   useEffect(() => {
     if (
       guestRoomCode === null &&
@@ -330,6 +351,7 @@ export default function App() {
 
   // --- GUEST / SPECTATOR ENTRY ---
   const enterGuestRoom = useCallback(async (targetCode: string, intent: JoinIntent = 'ASK') => {
+    stopAnnouncer();
     const cleanCode = targetCode.trim();
     if (!ROOM_CODE_RE.test(cleanCode)) {
       showAlert('Invalid Room Code', 'Please enter a valid 4-digit room code (1000–9999).');
@@ -417,6 +439,7 @@ export default function App() {
   }, [guestRoomCode]);
 
   const exitGuestRoom = useCallback(() => {
+    stopAnnouncer();
     setWebUrlParams(null, null);
     if (searchParams.room) {
       router.replace('/');
@@ -803,6 +826,7 @@ export default function App() {
         setIsTimerRunning(false);
         setTurnEndsAt(null);
         setScreen('TIMES_UP');
+        setAnnouncerBlocked(false);
         if (announcerEnabledRef.current) {
           const nextTeam: 1 | 2 = currentTeamRef.current === 1 ? 2 : 1;
           announceTimesUp(nextTeam, sfxEnabledRef.current ? 380 : 0);
@@ -872,6 +896,7 @@ export default function App() {
   }, [closeRemoteRoom, roomCode, hostToken]);
 
   const createNewGameLobby = async () => {
+    setAnnouncerBlocked(true);
     closeRemoteRoom(roomCode, hostToken);
     clearHostSession();
     lastBroadcastKeyRef.current = '';
@@ -1004,6 +1029,7 @@ export default function App() {
       setPausedScreen(null);
       setPausedTimeLeft(null);
       setScreen('TURN_START');
+      setAnnouncerBlocked(false);
       if (announcerEnabledRef.current) {
         announceRoundStart(0, 1);
       }
@@ -1038,6 +1064,7 @@ export default function App() {
   };
 
   const handleQuitGame = () => {
+    stopAnnouncer();
     hapticTap();
     const activeGameScreen: ResumableGameScreen =
       screen === 'GAMEPLAY' || screen === 'TIMES_UP' || screen === 'ROUND_OVER'
@@ -1102,6 +1129,7 @@ export default function App() {
 
   const handleResumeGame = () => {
     if (!pausedScreen) return;
+    stopAnnouncer();
     unlockAudio();
     if (announcerEnabledRef.current) {
       unlockAnnouncerAudio();
@@ -1115,7 +1143,7 @@ export default function App() {
     setPausedTimeLeft(null);
 
     if (target === 'GAMEPLAY') {
-      stopAnnouncer();
+      setAnnouncerBlocked(true);
       const secs = savedSecs && savedSecs > 0 ? savedSecs : TIME_LIMIT;
       lastTickSecondRef.current = Math.min(lastTickSecondRef.current ?? secs, secs);
       setTimeLeft(secs);
@@ -1140,11 +1168,12 @@ export default function App() {
   };
 
   const startTurn = () => {
+    // Cut off any prior round/turn announcement BEFORE resuming/unlocking audio
+    setAnnouncerBlocked(true);
     unlockAudio();
     if (announcerEnabledRef.current) {
       unlockAnnouncerAudio();
     }
-    stopAnnouncer();
     lastTickSecondRef.current = TIME_LIMIT;
     playSound('turnStart');
     hapticTap();
@@ -1178,11 +1207,13 @@ export default function App() {
       playSound('roundOver');
       hapticCelebration();
       setScreen('ROUND_OVER');
+      setAnnouncerBlocked(false);
       if (announcerEnabledRef.current) {
         unlockAnnouncerAudio();
         announceRoundComplete(roundIndex, sfxEnabledRef.current ? 380 : 0);
       }
     } else {
+      stopAnnouncer();
       playSound('correct');
       hapticCorrect();
       setCurrentWord(newActiveWords[0]);
@@ -1190,6 +1221,8 @@ export default function App() {
   };
 
   const handleSkipOrTimeUp = () => {
+    // Immediately cut off any in-flight Time's Up voice line when advancing
+    stopAnnouncer();
     unlockAudio();
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -1206,6 +1239,7 @@ export default function App() {
     setActiveWords(shuffledRemaining);
     setCurrentTeam(nextTeam);
     setScreen('TURN_START');
+    setAnnouncerBlocked(false);
     if (announcerEnabledRef.current) {
       unlockAnnouncerAudio();
       announceTeamTurn(nextTeam, sfxEnabledRef.current ? 180 : 0);
@@ -1213,12 +1247,15 @@ export default function App() {
   };
 
   const nextRound = () => {
+    // Immediately cut off any in-flight Round Complete voice line when advancing
+    stopAnnouncer();
     unlockAudio();
     const nextRoundIdx = roundIndex + 1;
     if (nextRoundIdx >= ROUNDS.length) {
       playSound('gameOver');
       hapticCelebration();
       setScreen('GAME_OVER');
+      setAnnouncerBlocked(false);
       if (announcerEnabledRef.current) {
         unlockAnnouncerAudio();
         const winner: 1 | 2 | 'tie' =
@@ -1233,6 +1270,7 @@ export default function App() {
       setCurrentTeam(nextTeam);
       setTurnEndsAt(null);
       setScreen('TURN_START');
+      setAnnouncerBlocked(false);
       if (announcerEnabledRef.current) {
         unlockAnnouncerAudio();
         announceRoundStart(nextRoundIdx, nextTeam);

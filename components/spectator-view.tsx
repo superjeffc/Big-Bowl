@@ -6,6 +6,7 @@ import {
   announceTeamTurn,
   announceTimesUp,
   preloadRoundTransitionClips,
+  setAnnouncerBlocked,
   setSpectatorAnnouncerEnabled,
   stopAnnouncer,
   unlockAnnouncerAudio,
@@ -85,13 +86,13 @@ export function SpectatorView({
   useEffect(() => {
     return () => {
       stopAllSounds('spectator');
-      stopAnnouncer();
+      setAnnouncerBlocked(true);
     };
   }, []);
 
   useEffect(() => {
     if (connectionStatus === 'expired') {
-      stopAnnouncer();
+      setAnnouncerBlocked(true);
     }
   }, [connectionStatus]);
 
@@ -163,7 +164,7 @@ export function SpectatorView({
       snapshot.phase === 'PAUSED' ||
       snapshot.phase === 'LOBBY'
     ) {
-      stopAnnouncer();
+      setAnnouncerBlocked(true);
     }
 
     // Never fire sounds on initial snapshot load
@@ -178,15 +179,20 @@ export function SpectatorView({
     }
 
     const phaseChanged = snapshot.phase !== prevPhase;
+    const stepAdvanced =
+      phaseChanged ||
+      prevRoundIndex !== snapshot.roundIndex ||
+      prevCurrentTeam !== snapshot.currentTeam;
+
+    if (stepAdvanced) {
+      // Immediately cut off any announcer clip from a prior step
+      stopAnnouncer();
+    }
 
     // Optional opt-in Spectator Voice Announcer (OFF by default; transitions only, never gameplay)
     if (announcerOnRef.current) {
-      if (
-        snapshot.phase === 'TURN_START' &&
-        (phaseChanged ||
-          prevRoundIndex !== snapshot.roundIndex ||
-          prevCurrentTeam !== snapshot.currentTeam)
-      ) {
+      if (snapshot.phase === 'TURN_START' && stepAdvanced) {
+        setAnnouncerBlocked(false);
         if (
           prevPhase === 'LOBBY' ||
           prevPhase === 'ROUND_OVER' ||
@@ -197,11 +203,14 @@ export function SpectatorView({
           announceTeamTurn(snapshot.currentTeam, tvSoundOnRef.current ? 180 : 0);
         }
       } else if (phaseChanged && snapshot.phase === 'TIMES_UP') {
+        setAnnouncerBlocked(false);
         const nextTeam: 1 | 2 = snapshot.currentTeam === 1 ? 2 : 1;
         announceTimesUp(nextTeam, tvSoundOnRef.current ? 380 : 0);
       } else if (phaseChanged && snapshot.phase === 'ROUND_OVER') {
+        setAnnouncerBlocked(false);
         announceRoundComplete(snapshot.roundIndex, tvSoundOnRef.current ? 380 : 0);
       } else if (phaseChanged && snapshot.phase === 'GAME_OVER') {
+        setAnnouncerBlocked(false);
         const winner: 1 | 2 | 'tie' =
           snapshot.team1Score > snapshot.team2Score
             ? 1

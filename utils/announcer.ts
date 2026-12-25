@@ -1,4 +1,5 @@
 import manifest from '@/utils/announcer-manifest.json';
+import { getSharedWebAudioContext, unlockAudio } from '@/utils/sound';
 import { saveAudioPrefs } from '@/utils/storage';
 import { Platform } from 'react-native';
 
@@ -25,6 +26,15 @@ export type AnnouncerClipId =
   | 'game-over-team-2'
   | 'game-over-tie';
 
+interface ActiveWebVoice {
+  stopImmediately: () => void;
+}
+
+interface ActiveHtmlAudio {
+  audio: HTMLAudioElement;
+  cancelled: boolean;
+}
+
 const ANNOUNCER_ASSET_VERSION = manifest.version ?? 1;
 
 const TIMES_UP_CLIPS: Record<1 | 2, readonly AnnouncerClipId[]> = {
@@ -47,12 +57,12 @@ const lastPickedIndex = new Map<string, number>();
 const bufferCache = new Map<AnnouncerClipId, AudioBuffer>();
 const inFlightDecodes = new Map<AnnouncerClipId, Promise<AudioBuffer | null>>();
 
-let audioCtx: AudioContext | null = null;
-let audioUnlocked = false;
-let activeSource: AudioBufferSourceNode | null = null;
-let activeHtmlAudio: HTMLAudioElement | null = null;
+const activeWebVoices = new Set<ActiveWebVoice>();
+const activeHtmlAudios = new Set<ActiveHtmlAudio>();
+
 let pendingDelayTimer: ReturnType<typeof setTimeout> | null = null;
 let playbackSeq = 0;
+let announcerBlocked = false;
 
 function isWebAudioEnvironment(): boolean {
   return Platform.OS === 'web' && typeof window !== 'undefined';
@@ -64,71 +74,66 @@ function getClipUrl(clipId: AnnouncerClipId): string {
 
 function getAudioContext(): AudioContext | null {
   if (!isWebAudioEnvironment()) return null;
-  if (audioCtx) return audioCtx;
-  const Ctx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return null;
+  return getSharedWebAudioContext();
+}
+
+function killHtmlAudioEntry(entry: ActiveHtmlAudio): void {
+  entry.cancelled = true;
+  activeHtmlAudios.delete(entry);
   try {
-    audioCtx = new Ctx();
-    return audioCtx;
+    entry.audio.onended = null;
+    entry.audio.onplaying = null;
+    entry.audio.oncanplay = null;
+    entry.audio.muted = true;
+    entry.audio.volume = 0;
+    entry.audio.pause();
+    entry.audio.currentTime = 0;
+    entry.audio.removeAttribute('src');
+    entry.audio.load();
   } catch {
-    return null;
+    // Ignore cleanup errors
   }
 }
 
 /**
  * Unlocks Web Audio on iOS Safari / mobile Chrome during a user gesture (tap),
- * ensuring timer-driven transitions (such as Time's Up) play without NotAllowedError.
+ * sharing the same AudioContext as SFX so timer-driven transitions play reliably.
  */
 export function unlockAnnouncerAudio(): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  try {
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-    if (!audioUnlocked) {
-      const silentBuffer = ctx.createBuffer(1, 1, 22050);
-      const source = ctx.createBufferSource();
-      source.buffer = silentBuffer;
-      source.connect(ctx.destination);
-      source.start(0);
-      audioUnlocked = true;
-    }
-  } catch {
-    // Ignore autoplay / hardware unlock failures
-  }
+  if (!isWebAudioEnvironment()) return;
+  unlockAudio();
 }
 
 /**
- * Immediately stops any currently playing or queued announcer clip.
- * Must be called whenever gameplay begins so the announcer stays silent during turns.
+ * Immediately cuts off every playing, buffering, or queued announcer clip.
  */
 export function stopAnnouncer(): void {
   playbackSeq += 1;
+
   if (pendingDelayTimer !== null) {
     clearTimeout(pendingDelayTimer);
     pendingDelayTimer = null;
   }
-  if (activeSource) {
-    try {
-      activeSource.onended = null;
-      activeSource.stop();
-      activeSource.disconnect();
-    } catch {
-      // Already stopped
-    }
-    activeSource = null;
+
+  for (const voice of Array.from(activeWebVoices)) {
+    voice.stopImmediately();
   }
-  if (activeHtmlAudio) {
-    try {
-      activeHtmlAudio.pause();
-      activeHtmlAudio.currentTime = 0;
-    } catch {
-      // Ignore
-    }
-    activeHtmlAudio = null;
+  activeWebVoices.clear();
+
+  for (const entry of Array.from(activeHtmlAudios)) {
+    killHtmlAudioEntry(entry);
+  }
+  activeHtmlAudios.clear();
+}
+
+/**
+ * Hard gate used while in GAMEPLAY / HOME / LOBBY / PAUSED so no pending async decode
+ * or AudioContext resume can ever bleed announcer audio into gameplay or another step.
+ */
+export function setAnnouncerBlocked(blocked: boolean): void {
+  announcerBlocked = blocked;
+  if (blocked) {
+    stopAnnouncer();
   }
 }
 
@@ -193,28 +198,49 @@ export function preloadAnnouncerClips(clipIds: readonly AnnouncerClipId[]): void
 
 function playHtmlAudioFallback(clipId: AnnouncerClipId, seq: number): void {
   if (!isWebAudioEnvironment() || typeof Audio === 'undefined') return;
-  if (seq !== playbackSeq) return;
+  if (announcerBlocked || seq !== playbackSeq) return;
+
   try {
     const audio = new Audio(getClipUrl(clipId));
     audio.preload = 'auto';
-    activeHtmlAudio = audio;
-    audio.onended = () => {
-      if (activeHtmlAudio === audio) {
-        activeHtmlAudio = null;
+    const entry: ActiveHtmlAudio = { audio, cancelled: false };
+    activeHtmlAudios.add(entry);
+
+    const abortIfStale = () => {
+      if (entry.cancelled || announcerBlocked || seq !== playbackSeq) {
+        killHtmlAudioEntry(entry);
+        return true;
       }
+      return false;
     };
-    void audio.play().catch(() => {
-      if (activeHtmlAudio === audio) {
-        activeHtmlAudio = null;
-      }
-    });
+
+    audio.onplaying = () => {
+      abortIfStale();
+    };
+    audio.oncanplay = () => {
+      abortIfStale();
+    };
+    audio.onended = () => {
+      activeHtmlAudios.delete(entry);
+    };
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          abortIfStale();
+        })
+        .catch(() => {
+          killHtmlAudioEntry(entry);
+        });
+    }
   } catch {
     // Ignore playback errors
   }
 }
 
 function startClipNow(clipId: AnnouncerClipId, mySeq: number): void {
-  if (!isWebAudioEnvironment() || mySeq !== playbackSeq) return;
+  if (!isWebAudioEnvironment() || announcerBlocked || mySeq !== playbackSeq) return;
 
   const ctx = getAudioContext();
   if (!ctx) {
@@ -222,38 +248,104 @@ function startClipNow(clipId: AnnouncerClipId, mySeq: number): void {
     return;
   }
 
-  if (ctx.state === 'suspended') {
-    void ctx.resume().catch(() => {});
-  }
+  const startBufferOnRunningCtx = (buffer: AudioBuffer) => {
+    if (announcerBlocked || mySeq !== playbackSeq) return;
+    if (ctx.state !== 'running') return;
 
-  const startBuffer = (buffer: AudioBuffer) => {
-    if (mySeq !== playbackSeq) return;
     try {
+      // Ensure no stray prior voice is still playing before starting this one
+      for (const prev of Array.from(activeWebVoices)) {
+        prev.stopImmediately();
+      }
+      activeWebVoices.clear();
+
       const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(1, ctx.currentTime);
       source.buffer = buffer;
-      source.connect(ctx.destination);
-      activeSource = source;
-      source.onended = () => {
-        if (activeSource === source) {
-          activeSource = null;
+      source.connect(gain);
+      gain.connect(ctx.destination);
+
+      let stopped = false;
+      const cleanup = () => {
+        if (stopped) return;
+        stopped = true;
+        activeWebVoices.delete(voice);
+        try {
+          source.onended = null;
+        } catch {
+          // Ignore
+        }
+        try {
+          gain.gain.cancelScheduledValues(ctx.currentTime);
+          gain.gain.setValueAtTime(0, ctx.currentTime);
+        } catch {
+          // Ignore
+        }
+        try {
+          source.disconnect();
+        } catch {
+          // Ignore
+        }
+        try {
+          gain.disconnect();
+        } catch {
+          // Ignore
         }
       };
+
+      const voice: ActiveWebVoice = {
+        stopImmediately: () => {
+          if (stopped) return;
+          // Mute & disconnect first so audio cuts off instantly even if source.stop throws
+          cleanup();
+          try {
+            source.stop(0);
+          } catch {
+            // Already stopped
+          }
+        },
+      };
+
+      activeWebVoices.add(voice);
+      source.onended = cleanup;
       source.start(0);
     } catch {
       playHtmlAudioFallback(clipId, mySeq);
     }
   };
 
+  const launchDecoded = (buffer: AudioBuffer) => {
+    if (announcerBlocked || mySeq !== playbackSeq) return;
+    if (ctx.state === 'running') {
+      startBufferOnRunningCtx(buffer);
+      return;
+    }
+
+    // Never queue source.start(0) onto a suspended context (which would replay later on the next tap!).
+    const requestedAt = Date.now();
+    void ctx
+      .resume()
+      .then(() => {
+        if (announcerBlocked || mySeq !== playbackSeq) return;
+        if (Date.now() - requestedAt > 450) return;
+        if (ctx.state === 'running') {
+          startBufferOnRunningCtx(buffer);
+        }
+      })
+      .catch(() => {});
+  };
+
   const cached = bufferCache.get(clipId);
   if (cached) {
-    startBuffer(cached);
+    launchDecoded(cached);
     return;
   }
 
   void fetchAndDecodeClip(clipId).then((decoded) => {
-    if (mySeq !== playbackSeq) return;
+    if (announcerBlocked || mySeq !== playbackSeq) return;
     if (decoded) {
-      startBuffer(decoded);
+      launchDecoded(decoded);
     } else {
       playHtmlAudioFallback(clipId, mySeq);
     }
@@ -264,6 +356,7 @@ function playClip(clipId: AnnouncerClipId, delayMs = 0): void {
   if (!isWebAudioEnvironment()) return;
 
   stopAnnouncer();
+  if (announcerBlocked) return;
   const mySeq = playbackSeq;
 
   if (delayMs > 0) {
