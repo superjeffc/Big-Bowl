@@ -1,6 +1,7 @@
 import { AnnouncerMicIcon } from '@/components/announcer-toggle';
 import { QRCodeMatrix } from '@/components/qr-code';
 import { SpectatorView } from '@/components/spectator-view';
+import { TvScreenIcon } from '@/components/ui/room-icons';
 import { MIN_BATCH_WORDS, WordBatchForm } from '@/components/word-batch-form';
 import {
   announceGameOver,
@@ -151,6 +152,8 @@ export default function App() {
   const [roomCreatedAt, setRoomCreatedAt] = useState<number | null>(null);
   const [isOfflineRoom, setIsOfflineRoom] = useState(false);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
+  const [isCreatingTvRoom, setIsCreatingTvRoom] = useState(false);
+  const [isClaimingHost, setIsClaimingHost] = useState(false);
   const [isRefreshingRoom, setIsRefreshingRoom] = useState(false);
   const [isStartingGame, setIsStartingGame] = useState(false);
   const [hostSocketStatus, setHostSocketStatus] = useState<SocketConnectionStatus>('connecting');
@@ -186,6 +189,7 @@ export default function App() {
   // --- GUEST & SPECTATOR FLOW STATE ---
   const [guestRoomCode, setGuestRoomCode] = useState<string | null>(null);
   const [guestStage, setGuestStage] = useState<GuestStage>('CHECKING');
+  const [guestHostClaimed, setGuestHostClaimed] = useState(true);
   const [guestErrorMsg, setGuestErrorMsg] = useState<string | null>(null);
   const [guestPreviewWordCount, setGuestPreviewWordCount] = useState(0);
   const [guestPreviewSpectators, setGuestPreviewSpectators] = useState(0);
@@ -213,6 +217,7 @@ export default function App() {
   const lastTickSecondRef = useRef<number | null>(null);
   const hostSocketRef = useRef<RoomSocketHandle | null>(null);
   const lastBroadcastKeyRef = useRef<string>('');
+  const lastDeepLinkKeyRef = useRef<string | null>(null);
   const hydratedRef = useRef(false);
   const announcerEnabledRef = useRef(announcerEnabled);
   announcerEnabledRef.current = announcerEnabled;
@@ -349,78 +354,326 @@ export default function App() {
     }
   }, []);
 
+  const closeRemoteRoom = useCallback((codeToClose: string | null, tokenToUse: string | null) => {
+    if (!codeToClose || !tokenToUse) return;
+    void fetch(`${API_BASE}/api/rooms/${codeToClose}/close`, {
+      method: 'POST',
+      headers: { 'X-Host-Token': tokenToUse },
+    }).catch(() => {
+      // Ignore cleanup failures
+    });
+  }, []);
+
+  const hasSavedResumableGame = useCallback(() => {
+    if (pausedScreen !== null && words.length >= MIN_BATCH_WORDS) {
+      return true;
+    }
+    const saved = loadHostSession();
+    if (!saved || saved.words.length < MIN_BATCH_WORDS) {
+      return false;
+    }
+    return (
+      saved.pausedScreen !== null ||
+      saved.screen === 'TURN_START' ||
+      saved.screen === 'GAMEPLAY' ||
+      saved.screen === 'TIMES_UP' ||
+      saved.screen === 'ROUND_OVER'
+    );
+  }, [pausedScreen, words.length]);
+
+  const claimHostForRoom = useCallback(
+    async (targetCode: string): Promise<'claimed' | 'already_claimed' | 'expired' | 'error'> => {
+      setIsClaimingHost(true);
+      try {
+        const res = await fetch(`${API_BASE}/api/rooms/${targetCode}/claim-host`, {
+          method: 'POST',
+        });
+
+        if (res.status === 404) {
+          return 'expired';
+        }
+        if (res.status === 409) {
+          return 'already_claimed';
+        }
+        if (!res.ok) {
+          return 'error';
+        }
+
+        const data = (await res.json()) as {
+          claimed?: boolean;
+          code?: string;
+          hostToken?: string;
+          createdAt?: number;
+          snapshot?: PublicGameSnapshot;
+        };
+
+        if (!data.claimed || !data.code || !data.hostToken) {
+          return 'already_claimed';
+        }
+
+        const prevSession = loadHostSession();
+        const prevRoomCode = roomCode ?? prevSession?.roomCode ?? null;
+        const prevHostToken = hostToken ?? prevSession?.hostToken ?? null;
+        if (prevRoomCode && prevRoomCode !== data.code && prevHostToken) {
+          closeRemoteRoom(prevRoomCode, prevHostToken);
+        }
+
+        stopAnnouncer();
+        setAnnouncerBlocked(true);
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        lastTickSecondRef.current = null;
+        hostSocketRef.current?.close();
+        hostSocketRef.current = null;
+        clearHostSession();
+        lastBroadcastKeyRef.current = '';
+
+        const snap = data.snapshot;
+        setShowRemoveGameConfirm(false);
+        setRoomCode(data.code);
+        setHostToken(data.hostToken);
+        setRoomCreatedAt(data.createdAt || snap?.createdAt || Date.now());
+        setIsOfflineRoom(false);
+        setHostWords([]);
+        setRemoteWordCount(snap?.remoteWordCount ?? 0);
+        setRemoteSubmissions(snap?.submissions ?? 0);
+        setSpectatorCount(snap?.spectatorCount ?? 0);
+        setShowHostWordForm(false);
+        setHostBatchInputs([...EMPTY_FIVE_INPUTS]);
+        setHostAddedNotice(
+          `You're the Host for Room ${data.code}! Add words and tap Start Game when ready.`
+        );
+        setWords([]);
+        setActiveWords([]);
+        setCurrentWord('');
+        setTurnEndsAt(null);
+        setTimeLeft(TIME_LIMIT);
+        setIsTimerRunning(false);
+        setTeam1Score(0);
+        setTeam2Score(0);
+        setCurrentTeam(1);
+        setRoundIndex(0);
+        setPausedScreen(null);
+        setPausedTimeLeft(null);
+
+        lastDeepLinkKeyRef.current = null;
+        setWebUrlParams(null, null);
+        if (searchParams.room) {
+          router.replace('/');
+        }
+        setGuestRoomCode(null);
+        setSpectatorSnapshot(null);
+        setGuestErrorMsg(null);
+        setGuestHostClaimed(true);
+        setJoinCodeInput('');
+        setScreen('LOBBY');
+        hapticCorrect();
+
+        return 'claimed';
+      } catch {
+        return 'error';
+      } finally {
+        setIsClaimingHost(false);
+      }
+    },
+    [closeRemoteRoom, hostToken, roomCode, router, searchParams.room]
+  );
+
   // --- GUEST / SPECTATOR ENTRY ---
-  const enterGuestRoom = useCallback(async (targetCode: string, intent: JoinIntent = 'ASK') => {
+  const enterGuestRoom = useCallback(
+    async (targetCode: string, intent: JoinIntent = 'ASK') => {
+      stopAnnouncer();
+      const cleanCode = targetCode.trim();
+      if (!ROOM_CODE_RE.test(cleanCode)) {
+        showAlert('Invalid Room Code', 'Please enter a valid 4-digit room code (1000–9999).');
+        return;
+      }
+
+      setGuestRoomCode(cleanCode);
+      setGuestErrorMsg(null);
+      setGuestHostClaimed(true);
+      setSpectatorSnapshot(null);
+      setSpectatorStatus('connecting');
+      setGuestStage('CHECKING');
+
+      const savedDraft = loadGuestDraft(cleanCode);
+      let hasTypedDraft = false;
+      if (savedDraft) {
+        setGuestInputs(savedDraft.inputs);
+        setGuestSubmissionId(savedDraft.submissionId);
+        setGuestSubmittedBatches(savedDraft.submittedBatches);
+        setGuestSubmittedWordCount(savedDraft.submittedWordCount);
+        hasTypedDraft = savedDraft.inputs.some((w) => w.trim().length > 0);
+      } else {
+        setGuestInputs([...EMPTY_FIVE_INPUTS]);
+        setGuestSubmissionId(generateSubmissionId());
+        setGuestSubmittedBatches(0);
+        setGuestSubmittedWordCount(0);
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/rooms/${cleanCode}/exists`);
+        if (res.status === 404) {
+          setGuestStage('INVALID');
+          setGuestErrorMsg(`Room ${cleanCode} was not found or has expired.`);
+          return;
+        }
+        if (!res.ok) {
+          setGuestStage('INVALID');
+          setGuestErrorMsg(
+            'Could not verify room status. Please check your connection and try again.'
+          );
+          return;
+        }
+
+        const data = (await res.json()) as {
+          phase?: GamePhase;
+          hostClaimed?: boolean;
+          wordCount?: number;
+          spectatorCount?: number;
+        };
+        const phase: GamePhase = data.phase ?? 'LOBBY';
+        const hostClaimed = typeof data.hostClaimed === 'boolean' ? data.hostClaimed : true;
+        setGuestHostClaimed(hostClaimed);
+        setGuestPreviewWordCount(typeof data.wordCount === 'number' ? data.wordCount : 0);
+        setGuestPreviewSpectators(
+          typeof data.spectatorCount === 'number' ? data.spectatorCount : 0
+        );
+
+        // If the game already started or user explicitly chose Spectate, open Live Spectator View
+        if (phase !== 'LOBBY' || intent === 'SPECTATE') {
+          setWebUrlParams(cleanCode, 'spectate');
+          setGuestStage('SPECTATE');
+          return;
+        }
+
+        // Unclaimed TV room: first player to join automatically becomes Host (unless they have a paused local game)
+        if (!hostClaimed) {
+          if (!hasSavedResumableGame()) {
+            const claimResult = await claimHostForRoom(cleanCode);
+            if (claimResult === 'claimed') {
+              return;
+            }
+            if (claimResult === 'expired') {
+              setGuestStage('INVALID');
+              setGuestErrorMsg(`Room ${cleanCode} was not found or has expired.`);
+              return;
+            }
+            if (claimResult === 'already_claimed') {
+              setGuestHostClaimed(true);
+            } else {
+              setWebUrlParams(cleanCode, null);
+              setGuestStage('ROLE_PICK');
+              return;
+            }
+          } else {
+            setWebUrlParams(cleanCode, null);
+            setGuestStage('ROLE_PICK');
+            return;
+          }
+        }
+
+        if (intent === 'FORM' || hasTypedDraft) {
+          setWebUrlParams(cleanCode, null);
+          setGuestStage('FORM');
+          return;
+        }
+
+        setWebUrlParams(cleanCode, null);
+        setGuestStage('ROLE_PICK');
+      } catch {
+        setGuestStage('INVALID');
+        setGuestErrorMsg('Network error while connecting to room. Please try again.');
+      }
+    },
+    [claimHostForRoom, hasSavedResumableGame]
+  );
+
+  const createTvRoom = useCallback(async () => {
+    unlockAudio();
+    hapticTap();
     stopAnnouncer();
-    const cleanCode = targetCode.trim();
-    if (!ROOM_CODE_RE.test(cleanCode)) {
-      showAlert('Invalid Room Code', 'Please enter a valid 4-digit room code (1000–9999).');
+    setIsCreatingTvRoom(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'tv' }),
+      });
+      if (!res.ok) {
+        throw new Error('TV room creation failed');
+      }
+      const data = (await res.json()) as { code?: string };
+      if (!data.code || !ROOM_CODE_RE.test(data.code)) {
+        throw new Error('Invalid room code received');
+      }
+
+      lastDeepLinkKeyRef.current = `${data.code}:spectate`;
+      setWebUrlParams(data.code, 'spectate');
+      setGuestRoomCode(data.code);
+      setGuestErrorMsg(null);
+      setGuestHostClaimed(false);
+      setSpectatorSnapshot(null);
+      setSpectatorStatus('connecting');
+      setGuestStage('SPECTATE');
+    } catch {
+      showAlert(
+        'Connection Error',
+        'Could not open a TV room right now. Please check your internet connection and try again.'
+      );
+    } finally {
+      setIsCreatingTvRoom(false);
+    }
+  }, []);
+
+  const handleManualClaimHost = useCallback(() => {
+    if (!guestRoomCode || isClaimingHost) return;
+    unlockAudio();
+    hapticTap();
+
+    const executeClaim = async () => {
+      const result = await claimHostForRoom(guestRoomCode);
+      if (result === 'already_claimed') {
+        setGuestHostClaimed(true);
+        showAlert(
+          'Host Already Joined',
+          `Another player already joined as Host for Room ${guestRoomCode}. You can still add words or spectate!`
+        );
+      } else if (result === 'expired') {
+        setGuestStage('INVALID');
+        setGuestErrorMsg(`Room ${guestRoomCode} was not found or has expired.`);
+      } else if (result === 'error') {
+        showAlert(
+          'Connection Error',
+          'Could not claim host right now. Please check your connection and try again.'
+        );
+      }
+    };
+
+    if (hasSavedResumableGame()) {
+      const msg = `Become Host for Room ${guestRoomCode}? Your paused local game will be replaced.`;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (!window.confirm(msg)) return;
+        void executeClaim();
+      } else {
+        Alert.alert('Replace Game in Progress?', msg, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Join as Host',
+            style: 'destructive',
+            onPress: () => {
+              void executeClaim();
+            },
+          },
+        ]);
+      }
       return;
     }
 
-    setGuestRoomCode(cleanCode);
-    setGuestErrorMsg(null);
-    setSpectatorSnapshot(null);
-    setSpectatorStatus('connecting');
-    setGuestStage('CHECKING');
-
-    const savedDraft = loadGuestDraft(cleanCode);
-    let hasTypedDraft = false;
-    if (savedDraft) {
-      setGuestInputs(savedDraft.inputs);
-      setGuestSubmissionId(savedDraft.submissionId);
-      setGuestSubmittedBatches(savedDraft.submittedBatches);
-      setGuestSubmittedWordCount(savedDraft.submittedWordCount);
-      hasTypedDraft = savedDraft.inputs.some((w) => w.trim().length > 0);
-    } else {
-      setGuestInputs([...EMPTY_FIVE_INPUTS]);
-      setGuestSubmissionId(generateSubmissionId());
-      setGuestSubmittedBatches(0);
-      setGuestSubmittedWordCount(0);
-    }
-
-    try {
-      const res = await fetch(`${API_BASE}/api/rooms/${cleanCode}/exists`);
-      if (res.status === 404) {
-        setGuestStage('INVALID');
-        setGuestErrorMsg(`Room ${cleanCode} was not found or has expired.`);
-        return;
-      }
-      if (!res.ok) {
-        setGuestStage('INVALID');
-        setGuestErrorMsg('Could not verify room status. Please check your connection and try again.');
-        return;
-      }
-
-      const data = (await res.json()) as {
-        phase?: GamePhase;
-        wordCount?: number;
-        spectatorCount?: number;
-      };
-      const phase: GamePhase = data.phase ?? 'LOBBY';
-      setGuestPreviewWordCount(typeof data.wordCount === 'number' ? data.wordCount : 0);
-      setGuestPreviewSpectators(typeof data.spectatorCount === 'number' ? data.spectatorCount : 0);
-
-      // If the game already started, jump straight into Live Spectator View
-      if (phase !== 'LOBBY' || intent === 'SPECTATE') {
-        setWebUrlParams(cleanCode, 'spectate');
-        setGuestStage('SPECTATE');
-        return;
-      }
-
-      if (intent === 'FORM' || hasTypedDraft) {
-        setWebUrlParams(cleanCode, null);
-        setGuestStage('FORM');
-        return;
-      }
-
-      setWebUrlParams(cleanCode, null);
-      setGuestStage('ROLE_PICK');
-    } catch {
-      setGuestStage('INVALID');
-      setGuestErrorMsg('Network error while connecting to room. Please try again.');
-    }
-  }, []);
+    void executeClaim();
+  }, [claimHostForRoom, guestRoomCode, hasSavedResumableGame, isClaimingHost]);
 
   const switchGuestToSpectate = useCallback(() => {
     if (!guestRoomCode) return;
@@ -440,11 +693,13 @@ export default function App() {
 
   const exitGuestRoom = useCallback(() => {
     stopAnnouncer();
+    lastDeepLinkKeyRef.current = null;
     setWebUrlParams(null, null);
     if (searchParams.room) {
       router.replace('/');
     }
     setGuestRoomCode(null);
+    setGuestHostClaimed(true);
     setSpectatorSnapshot(null);
     setGuestErrorMsg(null);
     setJoinCodeInput('');
@@ -463,6 +718,7 @@ export default function App() {
         : webParams.room;
     const paramMode =
       typeof searchParams.mode === 'string' ? searchParams.mode.trim() : webParams.mode;
+    lastDeepLinkKeyRef.current = paramRoom ? `${paramRoom}:${paramMode ?? ''}` : null;
 
     const savedHost = loadHostSession();
 
@@ -575,6 +831,10 @@ export default function App() {
       typeof searchParams.room === 'string' && ROOM_CODE_RE.test(searchParams.room.trim())
         ? searchParams.room.trim()
         : null;
+    const deepLinkKey = paramRoom ? `${paramRoom}:${searchParams.mode ?? ''}` : null;
+    if (!deepLinkKey || deepLinkKey === lastDeepLinkKeyRef.current) return;
+    lastDeepLinkKeyRef.current = deepLinkKey;
+
     if (paramRoom && paramRoom !== guestRoomCode && paramRoom !== roomCode) {
       const intent: JoinIntent = searchParams.mode === 'spectate' ? 'SPECTATE' : 'ASK';
       void enterGuestRoom(paramRoom, intent);
@@ -846,16 +1106,6 @@ export default function App() {
   }, [isTimerRunning, turnEndsAt]);
 
   // --- HOST ACTIONS ---
-  const closeRemoteRoom = useCallback((codeToClose: string | null, tokenToUse: string | null) => {
-    if (!codeToClose || !tokenToUse) return;
-    void fetch(`${API_BASE}/api/rooms/${codeToClose}/close`, {
-      method: 'POST',
-      headers: { 'X-Host-Token': tokenToUse },
-    }).catch(() => {
-      // Ignore cleanup failures
-    });
-  }, []);
-
   const resetGame = useCallback(() => {
     stopAnnouncer();
     if (timerRef.current) {
@@ -1380,12 +1630,21 @@ export default function App() {
       return (
         <SpectatorView
           roomCode={guestRoomCode}
+          joinUrl={getJoinUrl(guestRoomCode)}
           snapshot={spectatorSnapshot}
           connectionStatus={spectatorStatus}
           onExit={exitGuestRoom}
           onSwitchToAddWords={
             spectatorSnapshot?.phase === 'LOBBY' ? switchGuestToForm : undefined
           }
+          onClaimHost={
+            spectatorSnapshot?.phase === 'LOBBY' && spectatorSnapshot.hostClaimed === false
+              ? handleManualClaimHost
+              : undefined
+          }
+          isClaimingHost={isClaimingHost}
+          onOpenNewTvRoom={() => void createTvRoom()}
+          isCreatingTvRoom={isCreatingTvRoom}
         />
       );
     }
@@ -1429,7 +1688,14 @@ export default function App() {
 
         {guestStage === 'ROLE_PICK' && (
           <View style={styles.card}>
-            <Text style={styles.rolePickBadge}>LOBBY OPEN</Text>
+            <Text
+              style={[
+                styles.rolePickBadge,
+                !guestHostClaimed && styles.rolePickBadgeHostNeeded,
+              ]}
+            >
+              {!guestHostClaimed ? 'TV ROOM • NEEDS HOST' : 'LOBBY OPEN'}
+            </Text>
             <Text style={styles.cardTitle}>Join Room {guestRoomCode}</Text>
             <Text style={styles.cardSub}>
               {guestPreviewWordCount}{' '}
@@ -1437,14 +1703,43 @@ export default function App() {
               {guestPreviewSpectators > 0 ? ` • ${guestPreviewSpectators} watching` : ''}
             </Text>
 
+            {!guestHostClaimed && (
+              <>
+                <TouchableOpacity
+                  style={[
+                    styles.btnPrimary,
+                    styles.btnClaimHostPrimary,
+                    { marginTop: 14, width: '100%' },
+                    isClaimingHost && { opacity: 0.7 },
+                  ]}
+                  onPress={handleManualClaimHost}
+                  disabled={isClaimingHost}
+                >
+                  {isClaimingHost ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={styles.btnText}>Join as Host</Text>
+                  )}
+                </TouchableOpacity>
+                <Text style={styles.roleOptionHint}>
+                  Control rounds, words &amp; turns from this phone while the TV shows scores.
+                </Text>
+              </>
+            )}
+
             <TouchableOpacity
-              style={[styles.btnPrimary, { marginTop: 14, width: '100%' }]}
+              style={[
+                guestHostClaimed ? styles.btnPrimary : styles.btnOutline,
+                { marginTop: guestHostClaimed ? 14 : 10, width: '100%' },
+              ]}
               onPress={switchGuestToForm}
             >
-              <Text style={styles.btnText}>Add Words to Bowl (5+)</Text>
+              <Text style={guestHostClaimed ? styles.btnText : styles.btnOutlineText}>
+                Add Words to Bowl (5+)
+              </Text>
             </TouchableOpacity>
             <Text style={styles.roleOptionHint}>
-              Submit words now, then watch the live timer & scoreboard.
+              Submit words now, then watch the live timer &amp; scoreboard.
             </Text>
 
             <TouchableOpacity
@@ -1454,7 +1749,7 @@ export default function App() {
               <Text style={styles.btnText}>Join as Spectator Only</Text>
             </TouchableOpacity>
             <Text style={styles.roleOptionHint}>
-              Watch live timer, scores & bowl count — words stay hidden.
+              Watch live timer, scores &amp; bowl count — words stay hidden.
             </Text>
           </View>
         )}
@@ -1648,7 +1943,7 @@ export default function App() {
           <TouchableOpacity
             style={styles.btnPrimary}
             onPress={handleNewGamePress}
-            disabled={isCreatingRoom}
+            disabled={isCreatingRoom || isCreatingTvRoom}
           >
             {isCreatingRoom ? (
               <ActivityIndicator color="#ffffff" />
@@ -1656,6 +1951,26 @@ export default function App() {
               <Text style={styles.btnText}>New Game (Host Room)</Text>
             )}
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnTvHost}
+            onPress={() => void createTvRoom()}
+            disabled={isCreatingRoom || isCreatingTvRoom}
+            accessibilityRole="button"
+            accessibilityLabel="Open Room on TV — show QR code and scoreboard on TV, first player to join becomes host"
+          >
+            {isCreatingTvRoom ? (
+              <ActivityIndicator color="#3730a3" />
+            ) : (
+              <View style={styles.btnTvHostInner}>
+                <TvScreenIcon size={17} color="#3730a3" />
+                <Text style={styles.btnTvHostText}>Open Room on TV</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <Text style={styles.tvHostHint}>
+            Display QR &amp; scoreboard on TV — first player to scan becomes host
+          </Text>
 
           <View style={styles.joinDividerRow}>
             <View style={styles.joinDividerLine} />
@@ -1695,7 +2010,7 @@ export default function App() {
                   void enterGuestRoom(cleanJoinCode, 'FORM');
                 }}
               >
-                <Text style={styles.joinBtnText}>Add Words</Text>
+                <Text style={styles.joinBtnText}>Join Game</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3043,5 +3358,46 @@ const styles = StyleSheet.create({
     marginTop: 10,
     fontSize: 16,
     color: '#6b7280',
+  },
+  btnTvHost: {
+    backgroundColor: '#eef2ff',
+    borderWidth: 1.5,
+    borderColor: '#a5b4fc',
+    paddingVertical: 11,
+    paddingHorizontal: 20,
+    borderRadius: 26,
+    marginTop: 4,
+    marginBottom: 3,
+    width: '100%',
+    maxWidth: 340,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnTvHostInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  btnTvHostText: {
+    color: '#3730a3',
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  tvHostHint: {
+    fontSize: 11.5,
+    color: '#64748b',
+    textAlign: 'center',
+    maxWidth: 320,
+    lineHeight: 16,
+    marginBottom: 2,
+  },
+  rolePickBadgeHostNeeded: {
+    color: '#92400e',
+    backgroundColor: '#fef3c7',
+  },
+  btnClaimHostPrimary: {
+    backgroundColor: '#16a34a',
   },
 });

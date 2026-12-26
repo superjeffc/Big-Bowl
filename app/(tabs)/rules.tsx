@@ -7,14 +7,16 @@ export default function RulesTab() {
       <Text style={styles.header}>How to Play</Text>
       <View style={styles.card}>
         <Text style={styles.ruleItem}>
-          1. One host taps <Text style={styles.bold}>New Game</Text> to open a 4-digit Room Lobby
-          with a QR code.
+          1. Tap <Text style={styles.bold}>New Game</Text> on the host&apos;s phone—or tap{' '}
+          <Text style={styles.bold}>Open Room on TV</Text> on a big screen so the first player who
+          scans the QR code automatically joins as Host.
         </Text>
         <Text style={styles.ruleItem}>
-          2. Everyone scans the QR code (or enters the room code at{' '}
-          <Text style={styles.bold}>bigbowl.superjeffc.com</Text>) to toss{' '}
+          2. Everyone else scans the QR code (shown on both the Host Lobby and TV Spectator screen)
+          or enters the 4-digit room code at{' '}
+          <Text style={styles.bold}>bigbowl.superjeffc.com</Text> to toss{' '}
           <Text style={styles.bold}>5+ words or phrases</Text> into the bowl—or join{' '}
-          <Text style={styles.bold}>Spectator Mode</Text> to watch the live timer & scoreboard.
+          <Text style={styles.bold}>Spectator Mode</Text> to watch the live timer &amp; scoreboard.
         </Text>
         <Text style={styles.ruleItem}>
           3. Once words are in, the host taps <Text style={styles.bold}>Start Game</Text>. Players

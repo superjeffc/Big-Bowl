@@ -18,6 +18,7 @@ export type GamePhase =
 export interface PublicGameSnapshot {
   code: string;
   phase: GamePhase;
+  hostClaimed: boolean;
   createdAt: number;
   expiresAt: number;
   submissions: number;
@@ -37,6 +38,7 @@ export interface PublicGameSnapshot {
 
 interface StoredRoomState {
   phase: GamePhase;
+  hostClaimed?: boolean;
   submissions: number;
   remoteWordCount: number;
   hostWordCount: number;
@@ -108,7 +110,7 @@ function generateRoomCode(): string {
 }
 
 function tokensEqual(a: string | null | undefined, b: string): boolean {
-  if (!a || a.length !== b.length) return false;
+  if (!a || !b || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -193,9 +195,12 @@ export class BowlRoom extends DurableObject<Env> {
 
   private buildSnapshot(meta: RoomMetaRow, excludeSocket?: WebSocket): PublicGameSnapshot {
     const parsed = JSON.parse(meta.state_json) as StoredRoomState;
+    const hostClaimed =
+      typeof parsed.hostClaimed === "boolean" ? parsed.hostClaimed : meta.host_token.length > 0;
     return {
       code: meta.code,
       phase: parsed.phase,
+      hostClaimed,
       createdAt: meta.created_at,
       expiresAt: meta.expires_at,
       submissions: parsed.submissions,
@@ -280,6 +285,7 @@ export class BowlRoom extends DurableObject<Env> {
 
     const nextState: StoredRoomState = {
       phase: nextPhase,
+      hostClaimed: true,
       submissions: prev.submissions,
       remoteWordCount: prev.remoteWordCount,
       hostWordCount,
@@ -398,18 +404,24 @@ export class BowlRoom extends DurableObject<Env> {
         return jsonResponse({ error: "Room code already in use." }, 409);
       }
 
-      const body = (await request.json().catch(() => ({}))) as { code?: string };
+      const body = (await request.json().catch(() => ({}))) as {
+        code?: string;
+        unclaimed?: boolean;
+      };
       const code = typeof body.code === "string" ? body.code : "";
       if (!ROOM_CODE_RE.test(code)) {
         return jsonResponse({ error: "Invalid room code." }, 400);
       }
 
+      const unclaimed = body.unclaimed === true;
+
       this.ensureSchema();
       const now = Date.now();
       const expiresAt = now + ROOM_LOBBY_TTL_MS;
-      const hostToken = crypto.randomUUID();
+      const hostToken = unclaimed ? "" : crypto.randomUUID();
       const initialState: StoredRoomState = {
         phase: "LOBBY",
+        hostClaimed: !unclaimed,
         submissions: 0,
         remoteWordCount: 0,
         hostWordCount: 0,
@@ -435,7 +447,10 @@ export class BowlRoom extends DurableObject<Env> {
       );
       await this.ctx.storage.setAlarm(expiresAt);
 
-      return jsonResponse({ code, hostToken, createdAt: now, expiresAt }, 201);
+      if (unclaimed) {
+        return jsonResponse({ code, createdAt: now, expiresAt, hostClaimed: false }, 201);
+      }
+      return jsonResponse({ code, hostToken, createdAt: now, expiresAt, hostClaimed: true }, 201);
     }
 
     const meta = this.getActiveMeta();
@@ -502,6 +517,7 @@ export class BowlRoom extends DurableObject<Env> {
         exists: true,
         code: snapshot.code,
         phase: snapshot.phase,
+        hostClaimed: snapshot.hostClaimed,
         createdAt: snapshot.createdAt,
         expiresAt: snapshot.expiresAt,
         submissions: snapshot.submissions,
@@ -509,6 +525,66 @@ export class BowlRoom extends DurableObject<Env> {
         remoteWordCount: snapshot.remoteWordCount,
         hostWordCount: snapshot.hostWordCount,
         spectatorCount: snapshot.spectatorCount,
+      });
+    }
+
+    // Atomic first-player host claim for unclaimed TV rooms
+    if (pathname === "/claim-host" && request.method === "POST") {
+      const state = JSON.parse(meta.state_json) as StoredRoomState;
+      const alreadyClaimed =
+        typeof state.hostClaimed === "boolean" ? state.hostClaimed : meta.host_token.length > 0;
+
+      if (alreadyClaimed || meta.host_token.length > 0) {
+        return jsonResponse(
+          {
+            claimed: false,
+            hostClaimed: true,
+            error: "A host has already joined this room.",
+          },
+          409
+        );
+      }
+
+      if (state.phase !== "LOBBY") {
+        return jsonResponse(
+          {
+            claimed: false,
+            hostClaimed: true,
+            error: "This game has already started.",
+          },
+          409
+        );
+      }
+
+      const now = Date.now();
+      const hostToken = crypto.randomUUID();
+      const nextState: StoredRoomState = {
+        ...state,
+        hostClaimed: true,
+        updatedAt: now,
+      };
+      const nextStateJson = JSON.stringify(nextState);
+
+      this.ctx.storage.sql.exec(
+        "UPDATE room_meta SET host_token = ?, state_json = ? WHERE id = 1",
+        hostToken,
+        nextStateJson
+      );
+
+      const updatedMeta: RoomMetaRow = {
+        ...meta,
+        host_token: hostToken,
+        state_json: nextStateJson,
+      };
+      const snapshot = this.broadcastSnapshot(updatedMeta);
+
+      return jsonResponse({
+        claimed: true,
+        code: meta.code,
+        hostToken,
+        createdAt: meta.created_at,
+        expiresAt: meta.expires_at,
+        snapshot,
       });
     }
 
@@ -702,15 +778,25 @@ export default {
     }
 
     try {
-      // Create new 4-digit room
+      // Create new 4-digit room (default host-claimed, or unclaimed TV spectator room)
       if (pathname === "/api/rooms" && request.method === "POST") {
+        let unclaimed = false;
+        const contentType = request.headers.get("Content-Type") ?? "";
+        if (contentType.includes("application/json")) {
+          const reqBody = (await request.json().catch(() => ({}))) as {
+            mode?: unknown;
+            unclaimed?: unknown;
+          };
+          unclaimed = reqBody.unclaimed === true || reqBody.mode === "tv";
+        }
+
         for (let attempt = 0; attempt < 8; attempt++) {
           const code = generateRoomCode();
           const stub = env.BOWL_ROOM.get(env.BOWL_ROOM.idFromName(code));
           const res = await stub.fetch("https://room.internal/init", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code }),
+            body: JSON.stringify({ code, unclaimed }),
           });
           if (res.status === 201) {
             return res;
@@ -723,7 +809,7 @@ export default {
       }
 
       const roomRouteMatch = pathname.match(
-        /^\/api\/rooms\/(\d{4})(?:\/(exists|words|state|ws|close))?$/
+        /^\/api\/rooms\/(\d{4})(?:\/(exists|words|state|ws|close|claim-host))?$/
       );
       if (roomRouteMatch) {
         const code = roomRouteMatch[1];

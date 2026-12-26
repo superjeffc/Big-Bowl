@@ -16,6 +16,7 @@ export type GamePhase =
 export interface PublicGameSnapshot {
   code: string;
   phase: GamePhase;
+  hostClaimed: boolean;
   createdAt: number;
   expiresAt: number;
   submissions: number;
