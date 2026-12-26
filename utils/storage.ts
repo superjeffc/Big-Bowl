@@ -26,6 +26,8 @@ export interface HostSessionState {
   words: string[];
   activeWords: string[];
   currentWord: string;
+  turnCompletedWords: string[];
+  turnCompletedWordsTeam: 1 | 2 | null;
   turnEndsAt: number | null;
   team1Score: number;
   team2Score: number;
@@ -149,6 +151,13 @@ export function loadHostSession(): HostSessionState | null {
       words: Array.isArray(parsed.words) ? parsed.words : [],
       activeWords: Array.isArray(parsed.activeWords) ? parsed.activeWords : [],
       currentWord: typeof parsed.currentWord === 'string' ? parsed.currentWord : '',
+      turnCompletedWords: Array.isArray(parsed.turnCompletedWords)
+        ? parsed.turnCompletedWords.filter((w): w is string => typeof w === 'string' && w.length > 0)
+        : [],
+      turnCompletedWordsTeam:
+        parsed.turnCompletedWordsTeam === 1 || parsed.turnCompletedWordsTeam === 2
+          ? parsed.turnCompletedWordsTeam
+          : null,
       turnEndsAt: typeof parsed.turnEndsAt === 'number' ? parsed.turnEndsAt : null,
       team1Score: typeof parsed.team1Score === 'number' ? parsed.team1Score : 0,
       team2Score: typeof parsed.team2Score === 'number' ? parsed.team2Score : 0,

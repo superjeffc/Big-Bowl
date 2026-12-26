@@ -179,6 +179,8 @@ export default function App() {
   const [currentTeam, setCurrentTeam] = useState<1 | 2>(1);
   const [roundIndex, setRoundIndex] = useState(0);
   const [currentWord, setCurrentWord] = useState('');
+  const [turnCompletedWords, setTurnCompletedWords] = useState<string[]>([]);
+  const [turnCompletedWordsTeam, setTurnCompletedWordsTeam] = useState<1 | 2 | null>(null);
   const [turnEndsAt, setTurnEndsAt] = useState<number | null>(null);
   const [timeLeft, setTimeLeft] = useState(TIME_LIMIT);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
@@ -448,6 +450,8 @@ export default function App() {
         setWords([]);
         setActiveWords([]);
         setCurrentWord('');
+        setTurnCompletedWords([]);
+        setTurnCompletedWordsTeam(null);
         setTurnEndsAt(null);
         setTimeLeft(TIME_LIMIT);
         setIsTimerRunning(false);
@@ -744,6 +748,8 @@ export default function App() {
         setWords(savedHost.words);
         setActiveWords(savedHost.activeWords);
         setCurrentWord(savedHost.currentWord);
+        setTurnCompletedWords(savedHost.turnCompletedWords);
+        setTurnCompletedWordsTeam(savedHost.turnCompletedWordsTeam);
         setTeam1Score(savedHost.team1Score);
         setTeam2Score(savedHost.team2Score);
         setCurrentTeam(savedHost.currentTeam);
@@ -789,6 +795,8 @@ export default function App() {
         setWords(savedHost.words);
         setActiveWords(savedHost.activeWords);
         setCurrentWord(savedHost.currentWord);
+        setTurnCompletedWords(savedHost.turnCompletedWords);
+        setTurnCompletedWordsTeam(savedHost.turnCompletedWordsTeam);
         setTeam1Score(savedHost.team1Score);
         setTeam2Score(savedHost.team2Score);
         setCurrentTeam(savedHost.currentTeam);
@@ -866,6 +874,8 @@ export default function App() {
       words,
       activeWords,
       currentWord,
+      turnCompletedWords,
+      turnCompletedWordsTeam,
       turnEndsAt,
       team1Score,
       team2Score,
@@ -888,6 +898,8 @@ export default function App() {
     words,
     activeWords,
     currentWord,
+    turnCompletedWords,
+    turnCompletedWordsTeam,
     turnEndsAt,
     team1Score,
     team2Score,
@@ -956,7 +968,7 @@ export default function App() {
     };
   }, [isHostRoomActive, roomCode, hostToken]);
 
-  // --- HOST PUBLIC STATE BROADCAST TO SPECTATORS (ZERO WORDS SENT) ---
+  // --- HOST PUBLIC STATE BROADCAST TO SPECTATORS (ACTIVE/UPCOMING WORDS NEVER SENT) ---
   useEffect(() => {
     if (!hydratedRef.current || !isHostRoomActive || !roomCode || !hostToken) return;
 
@@ -987,6 +999,12 @@ export default function App() {
       currentTeam,
       turnEndsAt: phase === 'GAMEPLAY' ? turnEndsAt : null,
       pausedTimeLeft: phase === 'PAUSED' ? pausedTimeLeft : null,
+      turnCompletedWords:
+        phase === 'LOBBY' || phase === 'GAME_OVER' ? [] : turnCompletedWords,
+      turnCompletedWordsTeam:
+        phase === 'LOBBY' || phase === 'GAME_OVER' || turnCompletedWords.length === 0
+          ? null
+          : turnCompletedWordsTeam,
     };
 
     const dedupeKey = `${roomCode}|${JSON.stringify(payload)}`;
@@ -1022,6 +1040,8 @@ export default function App() {
     team2Score,
     currentTeam,
     turnEndsAt,
+    turnCompletedWords,
+    turnCompletedWordsTeam,
   ]);
 
   // --- SPECTATOR LIVE WEBSOCKET ---
@@ -1133,6 +1153,8 @@ export default function App() {
     setWords([]);
     setActiveWords([]);
     setCurrentWord('');
+    setTurnCompletedWords([]);
+    setTurnCompletedWordsTeam(null);
     setTurnEndsAt(null);
     setTimeLeft(TIME_LIMIT);
     setIsTimerRunning(false);
@@ -1153,6 +1175,8 @@ export default function App() {
     setShowRemoveGameConfirm(false);
     setPausedScreen(null);
     setPausedTimeLeft(null);
+    setTurnCompletedWords([]);
+    setTurnCompletedWordsTeam(null);
     setIsCreatingRoom(true);
     setHostWords([]);
     setRemoteWordCount(0);
@@ -1271,6 +1295,8 @@ export default function App() {
       const shuffled = shuffle(combinedWords);
       setWords(combinedWords);
       setActiveWords(shuffled);
+      setTurnCompletedWords([]);
+      setTurnCompletedWordsTeam(null);
       setRoundIndex(0);
       setTeam1Score(0);
       setTeam2Score(0);
@@ -1428,6 +1454,10 @@ export default function App() {
     playSound('turnStart');
     hapticTap();
 
+    // Fresh 60-second turn: clear completed words from any previous turn
+    setTurnCompletedWords([]);
+    setTurnCompletedWordsTeam(null);
+
     if (activeWords.length > 0) {
       setCurrentWord(activeWords[0]);
     }
@@ -1442,6 +1472,12 @@ export default function App() {
     unlockAudio();
     if (currentTeam === 1) setTeam1Score((s) => s + 1);
     else setTeam2Score((s) => s + 1);
+
+    const completedWord = currentWord || activeWords[0] || '';
+    if (completedWord) {
+      setTurnCompletedWords((prev) => [...prev, completedWord]);
+      setTurnCompletedWordsTeam(currentTeam);
+    }
 
     const newActiveWords = activeWords.slice(1);
     setActiveWords(newActiveWords);
@@ -1500,6 +1536,8 @@ export default function App() {
     // Immediately cut off any in-flight Round Complete voice line when advancing
     stopAnnouncer();
     unlockAudio();
+    setTurnCompletedWords([]);
+    setTurnCompletedWordsTeam(null);
     const nextRoundIdx = roundIndex + 1;
     if (nextRoundIdx >= ROUNDS.length) {
       playSound('gameOver');
@@ -1749,7 +1787,7 @@ export default function App() {
               <Text style={styles.btnText}>Join as Spectator Only</Text>
             </TouchableOpacity>
             <Text style={styles.roleOptionHint}>
-              Watch live timer, scores &amp; bowl count — words stay hidden.
+              Watch live timer, scores &amp; completed words — active word stays hidden.
             </Text>
           </View>
         )}

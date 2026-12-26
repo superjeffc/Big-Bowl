@@ -30,6 +30,8 @@ export interface PublicGameSnapshot {
   currentTeam: 1 | 2;
   turnEndsAt: number | null;
   pausedTimeLeft: number | null;
+  turnCompletedWords: string[];
+  turnCompletedWordsTeam: 1 | 2 | null;
   spectatorCount: number;
   updatedAt: number;
 }
@@ -45,4 +47,6 @@ export interface HostStateUpdate {
   currentTeam: 1 | 2;
   turnEndsAt: number | null;
   pausedTimeLeft: number | null;
+  turnCompletedWords: string[];
+  turnCompletedWordsTeam: 1 | 2 | null;
 }

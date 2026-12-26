@@ -434,6 +434,35 @@ export function SpectatorView({
       ? 'Scan to add 5+ words or watch live'
       : 'Scan to watch live timer & scoreboard';
 
+  const completedWords = snapshot?.turnCompletedWords ?? [];
+  const lastCompletedWord =
+    completedWords.length > 0 ? completedWords[completedWords.length - 1] : null;
+  const earlierCompletedWords =
+    completedWords.length > 1
+      ? completedWords
+          .slice(0, -1)
+          .map((word, idx) => ({ word, num: idx + 1 }))
+          .reverse()
+      : [];
+  const completedWordsTeam =
+    snapshot?.turnCompletedWordsTeam ??
+    (snapshot?.phase === 'TURN_START'
+      ? snapshot.currentTeam === 1
+        ? 2
+        : 1
+      : (snapshot?.currentTeam ?? 1));
+  const showCompletedWordsCard =
+    Boolean(snapshot) &&
+    snapshot!.phase !== 'LOBBY' &&
+    snapshot!.phase !== 'GAME_OVER' &&
+    completedWords.length > 0;
+  const completedWordsHeading =
+    snapshot?.phase === 'TURN_START'
+      ? `LAST 60S TURN • TEAM ${completedWordsTeam}`
+      : snapshot?.phase === 'TIMES_UP' || snapshot?.phase === 'ROUND_OVER'
+        ? `TEAM ${completedWordsTeam} COMPLETED`
+        : `COMPLETED THIS TURN • TEAM ${completedWordsTeam}`;
+
   return (
     <>
       <ScrollView contentContainerStyle={styles.container}>
@@ -535,7 +564,7 @@ export function SpectatorView({
           >
             {isWaitingForHost
               ? 'TV ROOM OPEN • FIRST PLAYER TO JOIN BECOMES HOST'
-              : 'SPECTATOR VIEW • WORDS HIDDEN'}
+              : 'SPECTATOR VIEW • ACTIVE WORD HIDDEN'}
             {snapshot && snapshot.spectatorCount > 0
               ? ` • ${snapshot.spectatorCount} WATCHING`
               : ''}
@@ -852,6 +881,64 @@ export function SpectatorView({
                         </Text>
                       </TouchableOpacity>
                     </View>
+                  </View>
+                )}
+
+                {/* Completed Words in This 60s Turn (with clear Last Word highlight) */}
+                {showCompletedWordsCard && lastCompletedWord && (
+                  <View style={styles.completedWordsCard}>
+                    <View style={styles.completedWordsHeader}>
+                      <Text style={styles.completedWordsHeading}>{completedWordsHeading}</Text>
+                      <View style={styles.completedWordsCountPill}>
+                        <Text style={styles.completedWordsCountText}>
+                          {completedWords.length}{' '}
+                          {completedWords.length === 1 ? 'WORD' : 'WORDS'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={[styles.lastWordBox, isWide && styles.lastWordBoxWide]}>
+                      <View style={styles.lastWordMetaRow}>
+                        <View style={styles.lastWordBadge}>
+                          <CheckIcon size={12} color="#ffffff" />
+                          <Text style={styles.lastWordBadgeText}>LAST WORD</Text>
+                        </View>
+                        <Text style={styles.lastWordOrderText}>#{completedWords.length}</Text>
+                      </View>
+                      <Text
+                        style={[styles.lastWordText, isWide && styles.lastWordTextWide]}
+                        numberOfLines={2}
+                        adjustsFontSizeToFit
+                      >
+                        {lastCompletedWord}
+                      </Text>
+                    </View>
+
+                    {earlierCompletedWords.length > 0 && (
+                      <View style={styles.earlierWordsSection}>
+                        <Text style={styles.earlierWordsLabel}>EARLIER THIS TURN</Text>
+                        <View style={styles.earlierWordsWrap}>
+                          {earlierCompletedWords.map((item) => (
+                            <View
+                              key={`${item.num}-${item.word}`}
+                              style={styles.earlierWordChip}
+                            >
+                              <View style={styles.earlierWordNumBadge}>
+                                <Text style={styles.earlierWordNumText}>{item.num}</Text>
+                              </View>
+                              <Text
+                                style={[
+                                  styles.earlierWordText,
+                                  isWide && styles.earlierWordTextWide,
+                                ]}
+                              >
+                                {item.word}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+                    )}
                   </View>
                 )}
 
@@ -1747,5 +1834,148 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  completedWordsCard: {
+    width: '100%',
+    backgroundColor: '#f8fafc',
+    borderColor: '#cbd5e1',
+    borderWidth: 1.5,
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 10,
+  },
+  completedWordsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  completedWordsHeading: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#475569',
+    letterSpacing: 0.8,
+    flexShrink: 1,
+  },
+  completedWordsCountPill: {
+    backgroundColor: '#dcfce7',
+    borderColor: '#86efac',
+    borderWidth: 1,
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  completedWordsCountText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#15803d',
+    letterSpacing: 0.6,
+  },
+  lastWordBox: {
+    width: '100%',
+    backgroundColor: '#ecfdf5',
+    borderColor: '#22c55e',
+    borderWidth: 2,
+    borderRadius: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  lastWordBoxWide: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  lastWordMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  lastWordBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#16a34a',
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
+  lastWordBadgeText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  lastWordOrderText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#15803d',
+  },
+  lastWordText: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#064e3b',
+    textAlign: 'center',
+  },
+  lastWordTextWide: {
+    fontSize: 30,
+  },
+  earlierWordsSection: {
+    width: '100%',
+    marginTop: 9,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    alignItems: 'center',
+  },
+  earlierWordsLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748b',
+    letterSpacing: 0.8,
+    marginBottom: 6,
+  },
+  earlierWordsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    width: '100%',
+  },
+  earlierWordChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ffffff',
+    borderColor: '#cbd5e1',
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingVertical: 4,
+    paddingLeft: 5,
+    paddingRight: 10,
+  },
+  earlierWordNumBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  earlierWordNumText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  earlierWordText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1e293b',
+  },
+  earlierWordTextWide: {
+    fontSize: 14,
   },
 });

@@ -32,6 +32,8 @@ export interface PublicGameSnapshot {
   currentTeam: 1 | 2;
   turnEndsAt: number | null;
   pausedTimeLeft: number | null;
+  turnCompletedWords: string[];
+  turnCompletedWordsTeam: 1 | 2 | null;
   spectatorCount: number;
   updatedAt: number;
 }
@@ -50,6 +52,8 @@ interface StoredRoomState {
   currentTeam: 1 | 2;
   turnEndsAt: number | null;
   pausedTimeLeft: number | null;
+  turnCompletedWords?: string[];
+  turnCompletedWordsTeam?: 1 | 2 | null;
   updatedAt: number;
 }
 
@@ -197,6 +201,15 @@ export class BowlRoom extends DurableObject<Env> {
     const parsed = JSON.parse(meta.state_json) as StoredRoomState;
     const hostClaimed =
       typeof parsed.hostClaimed === "boolean" ? parsed.hostClaimed : meta.host_token.length > 0;
+    const turnCompletedWords = Array.isArray(parsed.turnCompletedWords)
+      ? parsed.turnCompletedWords.filter((w): w is string => typeof w === "string" && w.length > 0)
+      : [];
+    const turnCompletedWordsTeam: 1 | 2 | null =
+      turnCompletedWords.length > 0 &&
+      (parsed.turnCompletedWordsTeam === 1 || parsed.turnCompletedWordsTeam === 2)
+        ? parsed.turnCompletedWordsTeam
+        : null;
+
     return {
       code: meta.code,
       phase: parsed.phase,
@@ -214,6 +227,8 @@ export class BowlRoom extends DurableObject<Env> {
       currentTeam: parsed.currentTeam,
       turnEndsAt: parsed.turnEndsAt,
       pausedTimeLeft: parsed.pausedTimeLeft,
+      turnCompletedWords,
+      turnCompletedWordsTeam,
       spectatorCount: this.countSpectators(excludeSocket),
       updatedAt: parsed.updatedAt,
     };
@@ -283,6 +298,36 @@ export class BowlRoom extends DurableObject<Env> {
       pausedTimeLeft = null;
     }
 
+    let turnCompletedWords: string[] = Array.isArray(prev.turnCompletedWords)
+      ? prev.turnCompletedWords
+      : [];
+    if (nextPhase === "LOBBY" || nextPhase === "GAME_OVER") {
+      turnCompletedWords = [];
+    } else if (Array.isArray(patch.turnCompletedWords)) {
+      const cleanedWords: string[] = [];
+      for (const item of patch.turnCompletedWords) {
+        if (typeof item !== "string") continue;
+        const cleaned = item.trim().replace(/\s+/g, " ").slice(0, MAX_WORD_LENGTH);
+        if (cleaned.length > 0) {
+          cleanedWords.push(cleaned);
+          if (cleanedWords.length >= 100) break;
+        }
+      }
+      turnCompletedWords = cleanedWords;
+    }
+
+    let turnCompletedWordsTeam: 1 | 2 | null =
+      prev.turnCompletedWordsTeam === 1 || prev.turnCompletedWordsTeam === 2
+        ? prev.turnCompletedWordsTeam
+        : null;
+    if (turnCompletedWords.length === 0) {
+      turnCompletedWordsTeam = null;
+    } else if (patch.turnCompletedWordsTeam === 1 || patch.turnCompletedWordsTeam === 2) {
+      turnCompletedWordsTeam = patch.turnCompletedWordsTeam;
+    } else if (patch.turnCompletedWordsTeam === null) {
+      turnCompletedWordsTeam = null;
+    }
+
     const nextState: StoredRoomState = {
       phase: nextPhase,
       hostClaimed: true,
@@ -297,6 +342,8 @@ export class BowlRoom extends DurableObject<Env> {
       currentTeam,
       turnEndsAt,
       pausedTimeLeft,
+      turnCompletedWords,
+      turnCompletedWordsTeam,
       updatedAt: now,
     };
 
@@ -433,6 +480,8 @@ export class BowlRoom extends DurableObject<Env> {
         currentTeam: 1,
         turnEndsAt: null,
         pausedTimeLeft: null,
+        turnCompletedWords: [],
+        turnCompletedWordsTeam: null,
         updatedAt: now,
       };
 
