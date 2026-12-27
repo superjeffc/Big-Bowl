@@ -317,9 +317,13 @@ export default function App() {
           setRoomCode(null);
           setHostToken(null);
           setRoomCreatedAt(null);
+          setIsOfflineRoom(false);
+          setHostWords([]);
           setRemoteWordCount(0);
           setRemoteSubmissions(0);
           setSpectatorCount(0);
+          setPausedScreen(null);
+          setPausedTimeLeft(null);
           setScreen('HOME');
         } else {
           showAlert(
@@ -367,11 +371,31 @@ export default function App() {
   }, []);
 
   const hasSavedResumableGame = useCallback(() => {
-    if (pausedScreen !== null && words.length >= MIN_BATCH_WORDS) {
+    if (
+      pausedScreen === 'LOBBY' &&
+      (Boolean(roomCode && !isOfflineRoom) || hostWords.length > 0)
+    ) {
+      return true;
+    }
+    if (pausedScreen !== null && pausedScreen !== 'LOBBY' && words.length >= MIN_BATCH_WORDS) {
       return true;
     }
     const saved = loadHostSession();
-    if (!saved || saved.words.length < MIN_BATCH_WORDS) {
+    if (!saved) {
+      return false;
+    }
+    const isLobbySession =
+      saved.screen === 'LOBBY' || (saved.screen === 'HOME' && saved.pausedScreen === 'LOBBY');
+    if (isLobbySession) {
+      const isExpired =
+        !saved.isOfflineRoom &&
+        saved.roomCreatedAt !== null &&
+        Date.now() - saved.roomCreatedAt >= 3600_000;
+      const hasOpenLobby =
+        (!saved.isOfflineRoom && Boolean(saved.roomCode)) || saved.hostWords.length > 0;
+      return !isExpired && hasOpenLobby;
+    }
+    if (saved.words.length < MIN_BATCH_WORDS) {
       return false;
     }
     return (
@@ -381,7 +405,7 @@ export default function App() {
       saved.screen === 'TIMES_UP' ||
       saved.screen === 'ROUND_OVER'
     );
-  }, [pausedScreen, words.length]);
+  }, [hostWords.length, isOfflineRoom, pausedScreen, roomCode, words.length]);
 
   const claimHostForRoom = useCallback(
     async (targetCode: string): Promise<'claimed' | 'already_claimed' | 'expired' | 'error'> => {
@@ -735,36 +759,31 @@ export default function App() {
     }
 
     if (savedHost) {
-      if (
-        savedHost.screen === 'HOME' &&
-        savedHost.pausedScreen &&
-        savedHost.words.length >= MIN_BATCH_WORDS
-      ) {
-        setRoomCode(savedHost.roomCode);
-        setHostToken(savedHost.hostToken);
-        setRoomCreatedAt(savedHost.roomCreatedAt);
-        setIsOfflineRoom(savedHost.isOfflineRoom);
-        setHostWords(savedHost.hostWords);
-        setWords(savedHost.words);
-        setActiveWords(savedHost.activeWords);
-        setCurrentWord(savedHost.currentWord);
-        setTurnCompletedWords(savedHost.turnCompletedWords);
-        setTurnCompletedWordsTeam(savedHost.turnCompletedWordsTeam);
-        setTeam1Score(savedHost.team1Score);
-        setTeam2Score(savedHost.team2Score);
-        setCurrentTeam(savedHost.currentTeam);
-        setRoundIndex(savedHost.roundIndex);
-        setPausedScreen(savedHost.pausedScreen);
-        setPausedTimeLeft(savedHost.pausedTimeLeft);
-        setTimeLeft(savedHost.pausedTimeLeft ?? TIME_LIMIT);
-        setScreen('HOME');
-      } else if (savedHost.screen === 'LOBBY') {
+      if (paramRoom && savedHost.roomCode === paramRoom) {
+        setWebUrlParams(null, null);
+      }
+
+      const targetScreen: ResumableGameScreen | null =
+        savedHost.screen === 'HOME'
+          ? savedHost.pausedScreen
+          : savedHost.screen === 'LOBBY' ||
+              savedHost.screen === 'TURN_START' ||
+              savedHost.screen === 'GAMEPLAY' ||
+              savedHost.screen === 'TIMES_UP' ||
+              savedHost.screen === 'ROUND_OVER'
+            ? savedHost.screen
+            : null;
+
+      if (targetScreen === 'LOBBY') {
         const isExpired =
           !savedHost.isOfflineRoom &&
           savedHost.roomCreatedAt !== null &&
           Date.now() - savedHost.roomCreatedAt >= 3600_000;
+        const hasOpenLobby =
+          (!savedHost.isOfflineRoom && Boolean(savedHost.roomCode)) ||
+          savedHost.hostWords.length > 0;
 
-        if (!isExpired) {
+        if (!isExpired && hasOpenLobby) {
           setRoomCode(savedHost.roomCode);
           setHostToken(savedHost.hostToken);
           setRoomCreatedAt(savedHost.roomCreatedAt);
@@ -772,7 +791,9 @@ export default function App() {
           setHostWords(savedHost.hostWords);
           setRemoteWordCount(savedHost.remoteWordCount);
           setRemoteSubmissions(savedHost.remoteSubmissions);
-          setScreen('LOBBY');
+          setPausedScreen('LOBBY');
+          setPausedTimeLeft(null);
+          setScreen('HOME');
 
           if (savedHost.roomCode && !savedHost.isOfflineRoom) {
             void refreshRoomStatus(savedHost.roomCode, true);
@@ -780,13 +801,7 @@ export default function App() {
         } else {
           clearHostSession();
         }
-      } else if (
-        savedHost.screen === 'TURN_START' ||
-        savedHost.screen === 'GAMEPLAY' ||
-        savedHost.screen === 'TIMES_UP' ||
-        savedHost.screen === 'ROUND_OVER' ||
-        savedHost.screen === 'GAME_OVER'
-      ) {
+      } else if (targetScreen !== null && savedHost.words.length >= MIN_BATCH_WORDS) {
         setRoomCode(savedHost.roomCode);
         setHostToken(savedHost.hostToken);
         setRoomCreatedAt(savedHost.roomCreatedAt);
@@ -801,28 +816,35 @@ export default function App() {
         setTeam2Score(savedHost.team2Score);
         setCurrentTeam(savedHost.currentTeam);
         setRoundIndex(savedHost.roundIndex);
+        setTurnEndsAt(null);
+        setIsTimerRunning(false);
 
-        if (savedHost.screen === 'GAMEPLAY') {
-          const remaining = savedHost.turnEndsAt
-            ? Math.ceil((savedHost.turnEndsAt - Date.now()) / 1000)
-            : (savedHost.pausedTimeLeft ?? 0);
+        if (targetScreen === 'GAMEPLAY') {
+          const remaining =
+            savedHost.screen === 'HOME'
+              ? (savedHost.pausedTimeLeft ?? TIME_LIMIT)
+              : savedHost.turnEndsAt
+                ? Math.ceil((savedHost.turnEndsAt - Date.now()) / 1000)
+                : (savedHost.pausedTimeLeft ?? 0);
+
           if (remaining > 0) {
-            const resumedEndsAt = savedHost.turnEndsAt ?? Date.now() + remaining * 1000;
-            lastTickSecondRef.current = remaining;
-            setTurnEndsAt(resumedEndsAt);
+            setPausedScreen('GAMEPLAY');
+            setPausedTimeLeft(remaining);
             setTimeLeft(remaining);
-            setIsTimerRunning(true);
-            setScreen('GAMEPLAY');
           } else {
-            lastTickSecondRef.current = 0;
-            setTurnEndsAt(null);
+            setPausedScreen('TIMES_UP');
+            setPausedTimeLeft(null);
             setTimeLeft(0);
-            setIsTimerRunning(false);
-            setScreen('TIMES_UP');
           }
         } else {
-          setScreen(savedHost.screen);
+          setPausedScreen(targetScreen);
+          setPausedTimeLeft(null);
+          setTimeLeft(TIME_LIMIT);
         }
+
+        setScreen('HOME');
+      } else {
+        clearHostSession();
       }
     }
 
@@ -853,10 +875,17 @@ export default function App() {
   useEffect(() => {
     if (!hydratedRef.current || guestRoomCode !== null) return;
 
+    const hasPausedLobbyOnHome =
+      screen === 'HOME' &&
+      pausedScreen === 'LOBBY' &&
+      (Boolean(roomCode && !isOfflineRoom) || hostWords.length > 0);
     const hasPausedGameOnHome =
-      screen === 'HOME' && pausedScreen !== null && words.length >= MIN_BATCH_WORDS;
+      screen === 'HOME' &&
+      pausedScreen !== null &&
+      pausedScreen !== 'LOBBY' &&
+      words.length >= MIN_BATCH_WORDS;
 
-    if ((screen === 'HOME' && !hasPausedGameOnHome) || screen === 'HOW_TO') {
+    if ((screen === 'HOME' && !hasPausedLobbyOnHome && !hasPausedGameOnHome) || screen === 'HOW_TO') {
       return;
     }
 
@@ -973,7 +1002,9 @@ export default function App() {
     if (!hydratedRef.current || !isHostRoomActive || !roomCode || !hostToken) return;
 
     let phase: GamePhase;
-    if (screen === 'HOME' && pausedScreen !== null) {
+    if (screen === 'HOME' && pausedScreen === 'LOBBY') {
+      phase = 'LOBBY';
+    } else if (screen === 'HOME' && pausedScreen !== null) {
       phase = 'PAUSED';
     } else if (
       screen === 'LOBBY' ||
@@ -1317,8 +1348,18 @@ export default function App() {
   const handleNewGamePress = () => {
     unlockAudio();
     hapticTap();
-    if (pausedScreen !== null && words.length >= MIN_BATCH_WORDS) {
-      const msg = `Start a new game? Your paused game in Round ${roundIndex + 1} will be replaced.`;
+    const hasOpenLobby =
+      pausedScreen === 'LOBBY' && (Boolean(roomCode && !isOfflineRoom) || hostWords.length > 0);
+    const hasActivePausedGame =
+      pausedScreen !== null && pausedScreen !== 'LOBBY' && words.length >= MIN_BATCH_WORDS;
+
+    if (hasOpenLobby || hasActivePausedGame) {
+      const msg = hasOpenLobby
+        ? roomCode && !isOfflineRoom
+          ? `Start a new game? Your open lobby (Room ${roomCode}) will be closed.`
+          : 'Start a new game? Your saved offline lobby words will be replaced.'
+        : `Start a new game? Your paused game in Round ${roundIndex + 1} will be replaced.`;
+
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         if (!window.confirm(msg)) return;
         void createNewGameLobby();
@@ -1418,7 +1459,15 @@ export default function App() {
     setPausedScreen(null);
     setPausedTimeLeft(null);
 
-    if (target === 'GAMEPLAY') {
+    if (target === 'LOBBY') {
+      setTurnEndsAt(null);
+      setIsTimerRunning(false);
+      setShowHostWordForm(false);
+      setScreen('LOBBY');
+      if (roomCode && !isOfflineRoom) {
+        void refreshRoomStatus(roomCode, false);
+      }
+    } else if (target === 'GAMEPLAY') {
       setAnnouncerBlocked(true);
       const secs = savedSecs && savedSecs > 0 ? savedSecs : TIME_LIMIT;
       lastTickSecondRef.current = Math.min(lastTickSecondRef.current ?? secs, secs);
@@ -1940,7 +1989,11 @@ export default function App() {
   const renderHome = () => {
     const cleanJoinCode = joinCodeInput.replace(/\D/g, '').slice(0, 4);
     const canJoin = ROOM_CODE_RE.test(cleanJoinCode);
-    const hasResumableGame = pausedScreen !== null && words.length >= MIN_BATCH_WORDS;
+    const hasResumableLobby =
+      pausedScreen === 'LOBBY' && (Boolean(roomCode && !isOfflineRoom) || hostWords.length > 0);
+    const hasResumableActiveGame =
+      pausedScreen !== null && pausedScreen !== 'LOBBY' && words.length >= MIN_BATCH_WORDS;
+    const hasResumableGame = hasResumableLobby || hasResumableActiveGame;
 
     return (
       <>
@@ -1954,25 +2007,46 @@ export default function App() {
           {hasResumableGame && (
             <View style={styles.resumeCard}>
               <Text style={styles.resumeBadge}>GAME IN PROGRESS</Text>
-              <Text style={styles.resumeSummary}>
-                Round {roundIndex + 1}: {ROUNDS[roundIndex]?.name ?? ''} • Team 1: {team1Score} –
-                Team 2: {team2Score}
-              </Text>
-              <Text style={styles.resumeMeta}>
-                {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} left
-                {pausedScreen === 'GAMEPLAY' && pausedTimeLeft ? ` • ${pausedTimeLeft}s left` : ''}
-              </Text>
+              {hasResumableLobby ? (
+                <>
+                  <Text style={styles.resumeSummary}>
+                    {roomCode && !isOfflineRoom ? `Lobby Open • Room ${roomCode}` : 'Offline Lobby'}
+                  </Text>
+                  <Text style={styles.resumeMeta}>
+                    {totalLobbyWords} {totalLobbyWords === 1 ? 'word' : 'words'} in bowl
+                    {roomCode && !isOfflineRoom && spectatorCount > 0
+                      ? ` • ${spectatorCount} watching`
+                      : ''}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.resumeSummary}>
+                    Round {roundIndex + 1}: {ROUNDS[roundIndex]?.name ?? ''} • Team 1: {team1Score}{' '}
+                    – Team 2: {team2Score}
+                  </Text>
+                  <Text style={styles.resumeMeta}>
+                    {activeWords.length} {activeWords.length === 1 ? 'word' : 'words'} left
+                    {pausedScreen === 'GAMEPLAY' && pausedTimeLeft
+                      ? ` • ${pausedTimeLeft}s left`
+                      : ''}
+                    {roomCode && !isOfflineRoom ? ` • Room ${roomCode}` : ''}
+                  </Text>
+                </>
+              )}
               <View style={styles.resumeActionRow}>
                 <TouchableOpacity style={styles.resumeBtn} onPress={handleResumeGame}>
-                  <Text style={styles.resumeBtnText}>Resume Game</Text>
+                  <Text style={styles.resumeBtnText}>
+                    {hasResumableLobby ? 'Resume Room' : 'Resume Game'}
+                  </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.removeGameBtn}
                   onPress={handleRemovePausedGamePress}
                   accessibilityRole="button"
-                  accessibilityLabel="Remove game in progress"
+                  accessibilityLabel="Delete game in progress"
                 >
-                  <Text style={styles.removeGameBtnText}>Remove</Text>
+                  <Text style={styles.removeGameBtnText}>Delete</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -2156,17 +2230,29 @@ export default function App() {
                 style={StyleSheet.absoluteFill}
                 onPress={() => setShowRemoveGameConfirm(false)}
                 accessibilityRole="button"
-                accessibilityLabel="Cancel removing game"
+                accessibilityLabel="Cancel deleting game"
               />
               <View style={styles.modalCard} accessibilityRole="alert" accessibilityViewIsModal>
-                <Text style={styles.modalTitle}>Remove Game in Progress?</Text>
+                <Text style={styles.modalTitle}>Delete Game in Progress?</Text>
                 <Text style={styles.modalMessage}>
-                  This will permanently delete your paused game in Round {roundIndex + 1}
-                  {ROUNDS[roundIndex]?.name ? ` (${ROUNDS[roundIndex].name})` : ''} — Team 1:{' '}
-                  {team1Score}, Team 2: {team2Score}.
-                  {roomCode && !isOfflineRoom
-                    ? ` Room ${roomCode} will also be closed and any spectators will be disconnected.`
-                    : ''}
+                  {hasResumableLobby ? (
+                    <>
+                      This will permanently delete your open lobby ({totalLobbyWords}{' '}
+                      {totalLobbyWords === 1 ? 'word' : 'words'} in the bowl).
+                      {roomCode && !isOfflineRoom
+                        ? ` Room ${roomCode} will also be closed and any connected friends or spectators will be disconnected.`
+                        : ''}
+                    </>
+                  ) : (
+                    <>
+                      This will permanently delete your paused game in Round {roundIndex + 1}
+                      {ROUNDS[roundIndex]?.name ? ` (${ROUNDS[roundIndex].name})` : ''} — Team 1:{' '}
+                      {team1Score}, Team 2: {team2Score}.
+                      {roomCode && !isOfflineRoom
+                        ? ` Room ${roomCode} will also be closed and any spectators will be disconnected.`
+                        : ''}
+                    </>
+                  )}
                 </Text>
                 <View style={styles.modalActions}>
                   <TouchableOpacity
@@ -2181,7 +2267,7 @@ export default function App() {
                     onPress={confirmRemovePausedGame}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.modalDeleteText}>Remove Game</Text>
+                    <Text style={styles.modalDeleteText}>Delete</Text>
                   </TouchableOpacity>
                 </View>
               </View>

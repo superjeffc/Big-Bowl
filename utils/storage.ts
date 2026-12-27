@@ -10,7 +10,7 @@ export type HostScreen =
   | 'ROUND_OVER'
   | 'GAME_OVER';
 
-export type ResumableGameScreen = 'TURN_START' | 'GAMEPLAY' | 'TIMES_UP' | 'ROUND_OVER';
+export type ResumableGameScreen = 'LOBBY' | 'TURN_START' | 'GAMEPLAY' | 'TIMES_UP' | 'ROUND_OVER';
 
 export interface HostSessionState {
   screen: HostScreen;
@@ -123,6 +123,7 @@ export function loadHostSession(): HostSessionState | null {
     const parsed = JSON.parse(raw) as Partial<HostSessionState>;
     if (!parsed || typeof parsed.screen !== 'string') return null;
     const validPausedScreens: ResumableGameScreen[] = [
+      'LOBBY',
       'TURN_START',
       'GAMEPLAY',
       'TIMES_UP',
