@@ -58,6 +58,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -68,6 +69,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+
+const APP_ICON = require('@/assets/images/bigbowl.png');
 
 const TIME_LIMIT = 60;
 const ROOM_CODE_RE = /^[1-9]\d{3}$/;
@@ -1915,6 +1918,7 @@ export default function App() {
               styles.gameRoomBadgeText,
               onColoredBackground && styles.gameRoomBadgeTextOnColor,
             ]}
+            numberOfLines={1}
           >
             Room {roomCode}
             {spectatorCount > 0 ? ` • ${spectatorCount} watching` : ''}
@@ -1979,7 +1983,7 @@ export default function App() {
           <Text
             style={[styles.quitGameBtnText, onColoredBackground && styles.quitGameBtnTextOnColor]}
           >
-            ✕ Quit Game
+            ✕ Quit
           </Text>
         </TouchableOpacity>
       </View>
@@ -2001,8 +2005,17 @@ export default function App() {
           contentContainerStyle={styles.scrollCenterContainer}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.title}>Big Bowl</Text>
-          <Text style={styles.subtitle}>A word party game</Text>
+          <View style={styles.brandHeader}>
+            <Image
+              source={APP_ICON}
+              style={styles.brandIcon}
+              accessibilityLabel="Big Bowl app icon"
+            />
+            <View style={styles.brandTextCol}>
+              <Text style={styles.title}>Big Bowl</Text>
+              <Text style={styles.subtitle}>A word party game</Text>
+            </View>
+          </View>
 
           {hasResumableGame && (
             <View style={styles.resumeCard}>
@@ -2684,13 +2697,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    gap: 6,
+    paddingHorizontal: 12,
     paddingTop: 10,
   },
   gameTopBarRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   gameAudioBtn: {
     width: 34,
@@ -2773,8 +2788,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   gameRoomBadge: {
+    flexShrink: 1,
+    minWidth: 0,
     paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     borderRadius: 20,
     backgroundColor: '#f1f5f9',
   },
@@ -2791,7 +2808,7 @@ const styles = StyleSheet.create({
   },
   quitGameBtn: {
     paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     borderRadius: 20,
     backgroundColor: '#fef2f2',
     borderWidth: 1,
@@ -2962,10 +2979,30 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 420,
   },
+  brandHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    marginBottom: 14,
+  },
+  brandIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 14,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+  },
+  brandTextCol: {
+    alignItems: 'flex-start',
+  },
   title: {
-    fontSize: 36,
+    fontSize: 34,
     fontWeight: 'bold',
-    marginBottom: 2,
+    lineHeight: 38,
+    marginBottom: 0,
     color: '#111827',
   },
   header: {
@@ -2989,9 +3026,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   subtitle: {
-    fontSize: 15,
+    fontSize: 14,
     color: '#6b7280',
-    marginBottom: 14,
+    marginBottom: 0,
   },
   text: {
     fontSize: 15,

@@ -45,3 +45,6 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Play Store large marketing assets (backed up to Google Drive)
+play-store-assets/

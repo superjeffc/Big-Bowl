@@ -5,7 +5,7 @@ const SITE_URL = 'https://bigbowl.superjeffc.com/';
 const SITE_TITLE = 'Big Bowl — Free Online Fishbowl & Word Party Game';
 const SITE_DESCRIPTION =
   'Play Big Bowl free online — a fast Fishbowl word party game with 4-digit QR lobbies, Taboo, Charades & Password rounds, plus a live scoreboard.';
-const OG_IMAGE_URL = 'https://bigbowl.superjeffc.com/og-card.png';
+const OG_IMAGE_URL = 'https://bigbowl.superjeffc.com/og-card.png?v=2';
 
 const VIDEO_GAME_LD = {
   '@context': 'https://schema.org',
@@ -65,10 +65,10 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content="Big Bowl" />
         <link rel="manifest" href="/site.webmanifest" />
-        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-        <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
-        <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-v2.png" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2" />
+        <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=2" />
+        <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=2" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-v2.png?v=2" />
 
         {/* Open Graph */}
         <meta property="og:type" content="website" />

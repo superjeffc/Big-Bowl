@@ -4,7 +4,7 @@
   "version": "1.2.0",
   "scripts": {
     "start": "expo start",
-    "build:web": "npx expo export -p web",
+    "build:web": "npx expo export -p web && mkdir -p dist/.well-known && cp public/.well-known/assetlinks.json dist/.well-known/assetlinks.json",
     "typecheck": "npx tsc --noEmit && npx tsc -p tsconfig.worker.json --noEmit",
     "generate:announcer": "node scripts/generate-announcer-clips.mjs",
     "deploy": "npm run build:web && npx wrangler deploy",

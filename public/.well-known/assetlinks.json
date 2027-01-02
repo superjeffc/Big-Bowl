@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.superjeffc.bigbowl",
+      "sha256_cert_fingerprints": [
+        "6F:3D:25:85:42:22:44:4F:F1:8C:02:4F:64:EA:3F:5F:B4:17:DF:04:27:1A:00:9C:0B:5E:EE:6A:EF:65:3B:A5"
+      ]
+    }
+  }
+]

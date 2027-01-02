@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Image,
   Linking,
   Platform,
   ScrollView,
@@ -9,22 +10,53 @@ import {
   View,
 } from 'react-native';
 
+const APP_ICON = require('@/assets/images/bigbowl.png');
+
+function isInstalledOrTwaWeb(): boolean {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return true;
+  try {
+    const referrer = typeof document !== 'undefined' ? document.referrer : '';
+    if (referrer.startsWith('android-app://')) return true;
+    if (window.matchMedia?.('(display-mode: standalone)').matches) return true;
+    if (window.matchMedia?.('(display-mode: fullscreen)').matches) return true;
+    if ((window.navigator as { standalone?: boolean }).standalone === true) return true;
+  } catch {
+    // Ignore browser API issues
+  }
+  return false;
+}
+
 export default function AboutScreen() {
+  const [showWebTipLinks, setShowWebTipLinks] = useState(false);
+
+  useEffect(() => {
+    setShowWebTipLinks(Platform.OS === 'web' && !isInstalledOrTwaWeb());
+  }, []);
+
   const openPayPalLink = () => {
-    Linking.openURL('https://paypal.me/superjeffc');
+    void Linking.openURL('https://paypal.me/superjeffc');
   };
   const openVenmoLink = () => {
-    Linking.openURL('https://venmo.com/superjeffc');
+    void Linking.openURL('https://venmo.com/superjeffc');
   };
 
   const openPortfolio = () => {
-    Linking.openURL('https://superjeffc.com');
+    void Linking.openURL('https://superjeffc.com');
+  };
+
+  const openPrivacyPolicy = () => {
+    void Linking.openURL('https://superjeffc.com/privacy');
+  };
+
+  const openTerms = () => {
+    void Linking.openURL('https://superjeffc.com/terms');
   };
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
       {/* Header Section */}
       <View style={styles.headerSection}>
+        <Image source={APP_ICON} style={styles.appIcon} accessibilityLabel="Big Bowl app icon" />
         <Text style={styles.title}>Big Bowl</Text>
         <Text style={styles.version}>Version 1.2.0</Text>
       </View>
@@ -34,21 +66,29 @@ export default function AboutScreen() {
         <Text style={styles.label}>Created by</Text>
         <Text style={styles.developerName}>Jeff Chan</Text>
         <TouchableOpacity style={styles.profileButton} onPress={openPortfolio}>
-          <Text style={styles.donateText}>Visit my Website</Text>
+          <Text style={styles.donateText}>Visit superjeffc.com</Text>
         </TouchableOpacity>
       </View>
 
       {/* Privacy Policy Info */}
       <View style={styles.card}>
-        <Text style={styles.label}>Privacy Policy</Text>
+        <Text style={styles.label}>Privacy &amp; Terms</Text>
         <Text style={styles.description}>
-          No personal data is collected! Room words are anonymous and automatically deleted after 1
-          hour.
+          No accounts, no ads, and no personal data collected. Room words are anonymous and
+          automatically deleted when gameplay starts or after 1 hour.
         </Text>
+        <View style={styles.legalRow}>
+          <TouchableOpacity style={styles.legalButton} onPress={openPrivacyPolicy}>
+            <Text style={styles.legalButtonText}>Privacy Policy</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.legalButton} onPress={openTerms}>
+            <Text style={styles.legalButtonText}>Terms of Service</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Donation Section */}
-      {Platform.OS === 'web' && (
+      {/* Donation Section (desktop/mobile browser only, hidden in Play Store TWA / installed app) */}
+      {showWebTipLinks && (
         <View style={styles.card}>
           <Text style={styles.label}>Support the App</Text>
           <Text style={styles.description}>
@@ -81,14 +121,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
+  appIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 16,
+    marginBottom: 8,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+  },
   title: {
     fontSize: 26,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#111827',
   },
   version: {
     fontSize: 13,
-    color: '#888',
+    color: '#6b7280',
     marginTop: 2,
   },
   card: {
@@ -107,7 +157,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#3b82f6',
+    color: '#2563eb',
     textTransform: 'uppercase',
     marginBottom: 6,
     letterSpacing: 1,
@@ -115,15 +165,36 @@ const styles = StyleSheet.create({
   developerName: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#111827',
     marginBottom: 8,
   },
   description: {
     fontSize: 14,
-    color: '#555',
+    color: '#4b5563',
     textAlign: 'center',
     lineHeight: 19,
-    marginBottom: 8,
+    marginBottom: 10,
+  },
+  legalRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  legalButton: {
+    flex: 1,
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  legalButtonText: {
+    color: '#1d4ed8',
+    fontSize: 14,
+    fontWeight: '700',
   },
   donateRow: {
     flexDirection: 'row',
@@ -132,7 +203,7 @@ const styles = StyleSheet.create({
   },
   donateButton: {
     flex: 1,
-    backgroundColor: '#ff5555',
+    backgroundColor: '#ef4444',
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 24,
@@ -140,7 +211,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   profileButton: {
-    backgroundColor: '#179ee7ff',
+    backgroundColor: '#2563eb',
     paddingVertical: 10,
     paddingHorizontal: 22,
     borderRadius: 24,

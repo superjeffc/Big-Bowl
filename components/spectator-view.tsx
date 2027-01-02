@@ -1174,10 +1174,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   roleTagText: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
     color: '#475569',
-    letterSpacing: 0.8,
+    letterSpacing: 0.5,
+    textAlign: 'center',
   },
   section: {
     width: '100%',

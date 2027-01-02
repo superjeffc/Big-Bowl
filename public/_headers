@@ -34,7 +34,11 @@
   Cache-Control: public, max-age=300, must-revalidate
 
 /site.webmanifest
-  Cache-Control: public, max-age=3600, must-revalidate
+  Cache-Control: no-cache
+
+/.well-known/assetlinks.json
+  Content-Type: application/json
+  Cache-Control: no-cache
 
 /favicon-32.png
   Cache-Control: public, max-age=300, must-revalidate

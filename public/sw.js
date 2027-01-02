@@ -1,13 +1,14 @@
-const CACHE_NAME = 'bigbowl-v12';
+const CACHE_NAME = 'bigbowl-v13';
 const PRECACHE_URLS = [
   '/',
   '/site.webmanifest',
   '/sw-register.js',
-  '/favicon-32.png',
-  '/favicon-48.png',
-  '/favicon-192.png',
-  '/favicon-512.png',
-  '/apple-touch-icon-v2.png',
+  '/favicon-32.png?v=2',
+  '/favicon-48.png?v=2',
+  '/favicon-192.png?v=2',
+  '/icon-192.png?v=2',
+  '/icon-512.png?v=2',
+  '/apple-touch-icon-v2.png?v=2',
 ];
 
 const NETWORK_FIRST_PATHS = new Set([
@@ -52,6 +53,7 @@ self.addEventListener('fetch', (event) => {
     pathLower.startsWith('/ws/') ||
     pathLower.startsWith('/api/') ||
     pathLower.startsWith('/cdn-cgi/') ||
+    pathLower.startsWith('/.well-known/') ||
     pathLower === '/robots.txt' ||
     pathLower === '/sitemap.xml'
   ) {

@@ -1,0 +1,19 @@
+# Generated Bubblewrap Android project & signing secrets (never commit!)
+app/
+build/
+.gradle/
+gradle/
+gradlew
+gradlew.bat
+build.gradle
+settings.gradle
+gradle.properties
+local.properties
+manifest-checksum.txt
+store_icon.png
+*.keystore
+*.jks
+*.aab
+*.apk
+*.idsig
+assetlinks.json

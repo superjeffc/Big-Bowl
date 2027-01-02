@@ -1,0 +1,52 @@
+{
+  "packageId": "com.superjeffc.bigbowl",
+  "host": "bigbowl.superjeffc.com",
+  "name": "Big Bowl",
+  "launcherName": "Big Bowl",
+  "display": "standalone",
+  "themeColor": "#2563EB",
+  "themeColorDark": "#0F172A",
+  "navigationColor": "#FFFFFF",
+  "navigationColorDark": "#0F172A",
+  "navigationDividerColor": "#E5E7EB",
+  "navigationDividerColorDark": "#0F172A",
+  "backgroundColor": "#0F172A",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://bigbowl.superjeffc.com/icon-512.png?v=2",
+  "maskableIconUrl": "https://bigbowl.superjeffc.com/icon-maskable-512.png?v=2",
+  "monochromeIconUrl": "",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "/home/superjeffreyc_cs/.keystores/bigbowl-twa.keystore",
+    "alias": "bigbowl-upload"
+  },
+  "appVersionCode": 1,
+  "appVersionName": "1.0.0",
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://bigbowl.superjeffc.com/site.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://bigbowl.superjeffc.com/",
+  "minSdkVersion": 24,
+  "orientation": "default",
+  "fingerprints": [
+    {
+      "name": "Upload Key",
+      "value": "6F:3D:25:85:42:22:44:4F:F1:8C:02:4F:64:EA:3F:5F:B4:17:DF:04:27:1A:00:9C:0B:5E:EE:6A:EF:65:3B:A5"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "appVersion": "1.0.0"
+}
